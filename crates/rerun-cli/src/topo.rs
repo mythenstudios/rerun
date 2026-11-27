@@ -719,29 +719,49 @@ fn own<W: Write, E: Write>(
     out: &mut Out<W>,
     err: &mut Out<E>,
 ) -> Result<Exit, Exit> {
-    let o = flow::plan_own(&g, app_id, m).map_err(|r| refusal(out, err, r))?;
-    let mut before = vec![Message::Topo(TopoMsg::OwnHeading { app_id })];
+    let o = match flow::plan_own(&g, app_id, m).map_err(|r| refusal(out, err, r))? {
+        flow::OwnLookup::Own(o) => *o,
+        // A matched Topo names the executables: the engine's words, no heading.
+        flow::OwnLookup::Topo => {
+            return Err(failed(out, err, &[], &EngineError::ManualExe.to_string()));
+        }
+        // Review N2 of E-1b: a damaged index is said as such.
+        flow::OwnLookup::Several(ids) => {
+            let m = [Message::Topo(TopoMsg::Several {
+                ids: ids.join(", "),
+            })];
+            return Err(print(out, err, &m, Exit::Refused));
+        }
+    };
+    let mut before = Vec::new();
     match o.planned {
         Err(e) => {
-            // A name that is not a candidate: the ones to choose from.
+            // A name that is not a candidate: the heading and the ones to choose from.
             if matches!(
                 &e,
                 flow::PlanRefusal::Engine(x) if matches!(**x, EngineError::NotCandidate { .. })
             ) {
+                before.push(Message::Topo(TopoMsg::OwnHeading { app_id }));
                 before.extend(candidate_lines(&o.candidates));
             }
             before.extend(steam_start_line(&o.steam_start, None));
             Err(failed(out, err, &before, &e.to_string()))
         }
         Ok(p) => {
-            // The selection as planned: the executables in their stored spelling, the start
-            // resolved.
-            let recorded = p.preview().manual.clone().unwrap_or_else(|| m.clone());
+            before.push(Message::Topo(TopoMsg::OwnHeading { app_id }));
+            // The selection as recorded (the executables in their stored spelling), with the
+            // start the profile gets when none was given (the live profile's, else --exe).
+            let mut shown = p.preview().manual.clone().unwrap_or_else(|| m.clone());
+            let planned = p.parts().map(|x| x.start.clone());
+            if let (Some(l), Some(s)) = (shown.launch.as_mut(), &planned)
+                && l.start.is_none()
+            {
+                l.start = Some(s.clone());
+            }
             before.push(Message::Topo(TopoMsg::Manual {
-                set: manual_text(&recorded, p.parts().map(|x| x.method)),
+                set: manual_text(&shown, p.parts().map(|x| x.method)),
             }));
-            let planned = recorded.launch.as_ref().and_then(|l| l.start.as_ref());
-            before.extend(steam_start_line(&o.steam_start, planned));
+            before.extend(steam_start_line(&o.steam_start, planned.as_ref()));
             before.extend(p.warnings().iter().map(|w| {
                 Message::Topo(TopoMsg::Warning {
                     text: warning_text(w),

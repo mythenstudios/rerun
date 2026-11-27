@@ -38,7 +38,9 @@ pub mod when;
 
 use std::fmt;
 
-pub use manual::{Candidates, ExeCandidate, plan_manual, read_candidates};
+pub use manual::{
+    Candidates, ExeCandidate, anti_cheat_of, live_start, plan_manual, read_candidates,
+};
 pub use policy::{ANTI_CHEAT_RULES, AcRule, StepKind, anti_cheat_rule};
 pub use when::Tri;
 

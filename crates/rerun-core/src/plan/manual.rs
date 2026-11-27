@@ -36,8 +36,9 @@ pub struct Manual {
     /// (`policy::registry::layers::LAYER_TOKENS`), each once.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<TokenName>,
-    /// The executables of a game without a matched Topo (ADR 0029, slice E-1b): refused by the
-    /// planner until that slice, and always with a matched Topo.
+    /// The main executable of a game without a matched Topo (ADR 0029, slice E-1b): one of the
+    /// game's candidates (its game, launcher and helper programs the exe scan finds); always
+    /// refused with a matched Topo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exe: Option<ManualExe>,
 }
@@ -52,7 +53,9 @@ pub struct ManualLaunch {
     pub method: Option<ManualMethod>,
     /// Steam's launch entry (the program the shim is started for), relative to the game folder:
     /// only where the Topo's launch names none (no `launch.method` or no `launch.start`; review
-    /// S1 of slice E-1a), and for a game without a Topo (slice E-1b). Absent: the Topo's.
+    /// S1 of slice E-1a), and for a game without a Topo (slice E-1b, one of its candidates).
+    /// Absent: the Topo's; without a Topo the start of the live launch profile if it is a
+    /// candidate, else the main executable (the plan records it absent then, as given).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<RelPath>,
     /// The CPU rule (every field of `docs/02-topo-format.md` but `report_cores`).
@@ -84,8 +87,9 @@ impl ManualMethod {
     }
 }
 
-/// The executable of a game without a matched Topo (slice E-1b): one of the game's detected
-/// main-executable candidates, never a free path. Steam's launch entry is
+/// The executable of a game without a matched Topo (slice E-1b): one of the game's candidates
+/// (the x86 and x64 game, launcher and helper programs the bounded exe scan finds in its
+/// folder), never a free path; recorded in its stored spelling. Steam's launch entry is
 /// [`ManualLaunch::start`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

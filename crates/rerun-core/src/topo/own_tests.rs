@@ -14,7 +14,14 @@
 //! - N5 the anti-cheat rule without a Topo: `watch` and flags refused, `direct` warned.
 //! - N6 round trip of an own rule and own flags: identical after the revert; a later rule
 //!   carries the live start; E4 b refuses another main executable while the flags are live.
-//! - N7 `steam_start`: offered only when it names exactly one candidate; otherwise the limit.
+//! - N7 `steam_start`: offered only when it names exactly one candidate and not the live
+//!   profile's start; otherwise the limit.
+//! - N8 anti-cheat in every candidate's folder (review F1): a marker next to a program that is
+//!   not the main executable, a marker in the folder of the start, an anti-cheat program alone.
+//! - N9 the form of a plan without a source (review F2): another op is refused on encode.
+//! - N10 a live `run` of a Topo that matched before (review S2): another main executable is
+//!   `ManualRunMain`; its own executable keeps it (round trip); gone, `RunNotCandidate`.
+//! - N11 a main executable that cannot be read when planned: `ManualExeUnreadable`.
 
 use std::path::Path;
 
@@ -51,11 +58,18 @@ fn cands(sys: &FakeSystem) -> Candidates {
 
 /// Plans `m` as `flow::plan_own` does (the candidates and the journal read now).
 fn plan_n(sys: &FakeSystem, m: &Manual) -> Result<TopoPlan, EngineError> {
+    plan_on(sys, None, m)
+}
+
+/// [`plan_n`] on candidates `c` read earlier (`None`: read now).
+fn plan_on(sys: &FakeSystem, c: Option<&Candidates>, m: &Manual) -> Result<TopoPlan, EngineError> {
     let fr = fr(sys);
     let store = StoreDir::open(sys, &fr, Path::new(STEAM_LIB)).unwrap();
     let g = store.game(&fr, "G").unwrap();
     let a = app(sys);
-    let c = read_candidates(&g, Some(&rel("G")));
+    let c = c
+        .cloned()
+        .unwrap_or_else(|| read_candidates(&g, Some(&rel("G"))));
     let ctx = PlanCtx {
         game: &g,
         app: Some(&a),
@@ -147,9 +161,9 @@ fn n2_a_candidate_plans_and_anything_else_is_refused() {
     let m = tp.plan.manual.clone().unwrap();
     assert_eq!(m.exe.unwrap().main_exe.as_str(), "game.exe");
     assert_eq!(
-        m.launch.unwrap().start.map(|s| s.to_string()).as_deref(),
-        Some("game.exe"),
-        "the start resolved to the main executable"
+        m.launch.unwrap().start,
+        None,
+        "review S1: the start recorded as given (none); the profile's is the main executable"
     );
     let root = tp
         .plan
@@ -353,11 +367,12 @@ fn n7_steam_start_is_offered_only_as_one_candidate() {
         run: false,
         steam_start: name.map(str::to_owned),
     };
-    assert_eq!(steam_start(None, &c), SteamStart::Unknown);
+    assert_eq!(steam_start(None, &c, None), SteamStart::Unknown);
     assert_eq!(
         steam_start(
             Some(&result(SkipReason::PathMismatch, Some("fflauncher.EXE"))),
-            &c
+            &c,
+            None
         ),
         SteamStart::Candidate(rel("FFLauncher.exe"))
     );
@@ -365,23 +380,35 @@ fn n7_steam_start_is_offered_only_as_one_candidate() {
     assert_eq!(
         steam_start(
             Some(&result(SkipReason::PathMismatch, Some("setup.exe"))),
-            &c
+            &c,
+            None
         ),
         SteamStart::NotCandidate("setup.exe".to_owned())
     );
     assert_eq!(
         steam_start(
             Some(&result(SkipReason::PathMismatch, Some("Other\u{202e}.exe"))),
-            &c
+            &c,
+            None
         ),
         SteamStart::NotCandidate(r#""Other\u{202e}.exe""#.to_owned()),
         "a deceptive character is shown escaped"
+    );
+    // Review N3: the live profile's start already: nothing to offer.
+    assert_eq!(
+        steam_start(
+            Some(&result(SkipReason::PathMismatch, Some("FFLauncher.exe"))),
+            &c,
+            Some(&rel("FFLauncher.exe"))
+        ),
+        SteamStart::Unknown
     );
     // Only with path_mismatch.
     assert_eq!(
         steam_start(
             Some(&result(SkipReason::ProfileMissing, Some("FFLauncher.exe"))),
-            &c
+            &c,
+            None
         ),
         SteamStart::Unknown
     );
@@ -392,10 +419,150 @@ fn n7_steam_start_is_offered_only_as_one_candidate() {
         matches!(
             steam_start(
                 Some(&result(SkipReason::PathMismatch, Some("FFLauncher.exe"))),
-                &c2
+                &c2,
+                None
             ),
             SteamStart::NotCandidate(_)
         ),
         "{c2:?}"
     );
+}
+
+// ---------- N8 ----------
+
+#[test]
+fn n8_anti_cheat_in_every_candidates_folder() {
+    let refused = |sys: &FakeSystem, m: &Manual, step: StepKind| match plan_n(sys, m) {
+        Err(EngineError::ManualAntiCheat { step: s, .. }) if s == step => {}
+        other => panic!("{step:?}: {other:?}"),
+    };
+    let mut watch = own("game.exe", None, 8);
+    if let Some(l) = &mut watch.launch {
+        l.method = Some(ManualMethod::Watch);
+    }
+    // A marker next to a program that is not the main executable (an engine's shipping build
+    // below a bootstrap at the root).
+    let sys = sys();
+    put(&sys, r"Binaries\Win64\Game-Shipping.exe", &x86());
+    sys.fake_fs()
+        .mkdir_all(Path::new(&format!(r"{STEAM_GAME}\Binaries\Win64\pb")))
+        .unwrap();
+    sys.sync_all();
+    refused(&sys, &flags("game.exe"), StepKind::CompatLayer);
+    refused(&sys, &watch, StepKind::LaunchWatch);
+    // A marker in the folder of the start.
+    let sys = self::sys();
+    put(&sys, r"bin\launcher.exe", &x86());
+    sys.fake_fs()
+        .mkdir_all(Path::new(&format!(r"{STEAM_GAME}\bin\pb")))
+        .unwrap();
+    sys.sync_all();
+    let tp = plan_n(&sys, &own("game.exe", Some(r"bin\launcher.exe"), 8)).unwrap();
+    assert_eq!(
+        tp.warnings,
+        [Warning::ManualAntiCheat {
+            step: StepKind::LaunchDirect
+        }]
+    );
+    refused(&sys, &flags("game.exe"), StepKind::CompatLayer);
+    // An anti-cheat program alone, no marker folder: fail closed.
+    let sys = self::sys();
+    put(&sys, "start_protected_game.exe", &x86());
+    let c = cands(&sys);
+    assert_eq!(c.anti_cheat, [rel("start_protected_game.exe")]);
+    assert!(c.find(&rel("start_protected_game.exe")).is_none());
+    refused(&sys, &flags("game.exe"), StepKind::CompatLayer);
+    refused(&sys, &watch, StepKind::LaunchWatch);
+    // Control: without any of it the flags plan.
+    plan_n(&self::sys(), &flags("game.exe")).unwrap();
+}
+
+// ---------- N9 ----------
+
+#[test]
+fn n9_a_plan_without_a_source_holds_only_its_own_ops() {
+    let sys = sys();
+    let mut m = own("game.exe", None, 8);
+    m.layers = vec![tok("ZZ_FLAG_A")];
+    let tp = plan_n(&sys, &m).unwrap();
+    tp.plan.encode().unwrap();
+    // A forged op on the game folder.
+    let mut forged = tp.plan.clone();
+    forged.ops.push(Op::CreateDir {
+        root: crate::plan::RootIx(0),
+        path: rel("forged"),
+    });
+    assert!(
+        matches!(forged.encode(), Err(PlanError::Invalid { .. })),
+        "another op kind"
+    );
+    // Flags for another executable than the main one.
+    let mut other = tp.plan.clone();
+    for op in &mut other.ops {
+        if let Op::TokenList {
+            slot: crate::policy::registry::RegSlot::CompatLayers { exe, .. },
+            ..
+        } = op
+        {
+            *exe = rel("FFLauncher.exe");
+        }
+    }
+    assert!(
+        matches!(other.encode(), Err(PlanError::Invalid { .. })),
+        "flags off the main executable"
+    );
+}
+
+// ---------- N10 ----------
+
+#[test]
+fn n10_a_live_run_of_a_topo_that_matched_before() {
+    let env = Env::new(sys());
+    let before = snap(&env.sys);
+    // T1 with the Topo: `run` game_dx9.exe, Steam starts the launcher.
+    let t1 = super::launch_tests::apply(&env, &super::launch_tests::topo(), &[], &[], &["api=dx9"]);
+    let after_t1 = snap(&env.sys);
+    // Without the Topo: another main executable than the one the profile runs.
+    match plan_n(&env.sys, &own("game.exe", None, 8)) {
+        Err(EngineError::ManualRunMain { txn, .. }) if txn == t1 => {}
+        other => panic!("{other:?}"),
+    }
+    // Its own executable: `run` kept, the start of the live profile kept, round trip.
+    let tp = plan_n(&env.sys, &own("game_dx9.exe", None, 8)).unwrap_or_else(|e| panic!("{e}"));
+    let parts = tp.parts.clone().unwrap();
+    assert_eq!(parts.rule, Some(super::PartFrom::Manual));
+    assert_eq!(parts.run.map(|(_, f)| f), Some(super::PartFrom::Kept(t1)));
+    assert_eq!(parts.start.as_str(), "FFLauncher.exe");
+    let p = profile_of(&tp);
+    assert_eq!(p.run.as_deref(), Some(abs("game_dx9.exe").as_str()));
+    let t2 = env.applied(&stored(&env.sys, &tp));
+    reverted(&env, &t2);
+    same(&after_t1, &snap(&env.sys));
+    // The executable `run` names is gone: no candidate.
+    env.sys
+        .fake_fs()
+        .remove_abs(Path::new(&abs("game_dx9.exe")))
+        .unwrap();
+    env.sys.sync_all();
+    match plan_n(&env.sys, &own("game.exe", None, 8)) {
+        Err(EngineError::RunNotCandidate { txn, .. }) if txn == t1 => {}
+        other => panic!("{other:?}"),
+    }
+    put(&env.sys, "game_dx9.exe", &x86());
+    reverted(&env, &t1);
+    same(&before, &snap(&env.sys));
+}
+
+// ---------- N11 ----------
+
+#[test]
+fn n11_a_main_executable_that_cannot_be_read() {
+    let sys = sys();
+    let c = cands(&sys);
+    // Replaced by something that is no executable after the candidates were read.
+    put(&sys, "game.exe", b"not an executable");
+    assert!(matches!(
+        plan_on(&sys, Some(&c), &own("game.exe", None, 8)),
+        Err(EngineError::ManualExeUnreadable { .. })
+    ));
 }

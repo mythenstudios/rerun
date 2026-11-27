@@ -119,7 +119,7 @@ pub fn thread_steps(logical: u16, cores: u16) -> Vec<u16> {
 /// The steps for a PC whose topology is unknown: the usual small numbers.
 const UNKNOWN_STEPS: &[u16] = &[1, 2, 4, 6, 8, 12, 16, 24];
 
-fn topology_facts(cpu: Option<&CpuTopology>) -> (Option<u16>, Vec<u16>, bool) {
+pub(super) fn topology_facts(cpu: Option<&CpuTopology>) -> (Option<u16>, Vec<u16>, bool) {
     let Some(t) = cpu else {
         return (None, UNKNOWN_STEPS.to_vec(), false);
     };

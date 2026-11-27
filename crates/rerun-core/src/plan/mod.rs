@@ -187,7 +187,10 @@ pub struct Plan {
     /// the form, never an authorisation (the ops are the truth). Omitted on the wire when
     /// absent, so every other plan keeps its bytes. With a `source` the plan is for a matched
     /// Topo (its `picks` and `choices` may then both be empty); [`Manual::exe`] never comes
-    /// with a `source`.
+    /// with a `source`. Without a source (a game without a matched Topo, slice E-1b) it is the
+    /// selection as given, `Manual.exe` in the candidate's stored spelling and the launch part's
+    /// `start` only when the user named one (review S1 of E-1b); such a plan holds only the
+    /// launch profile and the flags of its main executable (review F2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manual: Option<Manual>,
 }
@@ -1245,6 +1248,44 @@ pub(crate) fn release_form(plan: &Plan) -> Result<(), PlanError> {
     Ok(())
 }
 
+/// The ops a plan of own settings for a game without a matched Topo may hold (ADR 0029, review
+/// F2 of slice E-1b): the launch profile (a file with inline content on the profiles root) and
+/// the compatibility flags of the main executable (`CreateKey` and `TokenList` on the
+/// `CompatLayers` slot of a game root's `main_exe`). Anything else is refused.
+fn own_form(plan: &Plan) -> Result<(), PlanError> {
+    let kind = |r: &RootIx| plan.roots.get(usize::from(r.0)).map(|x| x.kind);
+    for (k, op) in plan.ops.iter().enumerate() {
+        let ok = match op {
+            Op::CreateFile { root, .. } | Op::ReplaceFile { root, .. } => {
+                kind(root) == Some(RootKind::Profiles)
+                    && matches!(op.content(), Some(ContentRef::Inline { .. }))
+            }
+            Op::CreateKey {
+                slot: RegSlot::CompatLayers { root, exe },
+                ..
+            }
+            | Op::TokenList {
+                slot: RegSlot::CompatLayers { root, exe },
+                ..
+            } => plan.roots.get(usize::from(root.0)).is_some_and(|r| {
+                r.kind == RootKind::Game
+                    && r.main_exe
+                        .as_ref()
+                        .is_some_and(|m| fold(m.as_str()) == fold(exe.as_str()))
+            }),
+            _ => false,
+        };
+        if !ok {
+            return Err(invalid(
+                Some(k),
+                "own settings without a Topo hold only the launch profile and the compatibility \
+                 flags of the main executable",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The registry ops `check` has seen so far.
 #[derive(Default)]
 struct RegSeen {
@@ -1761,6 +1802,11 @@ fn check(plan: &Plan, len: usize, lim: &Limits, rules: Rules) -> Result<(), Plan
                 None,
                 "manual steps name their own main executable exactly when there is no Topo",
             ));
+        }
+        // Review F2 of E-1b: a plan of own settings without a Topo holds only what its planner
+        // makes (a recorded head keeps decoding as recorded).
+        if rules == Rules::Current && m.exe.is_some() {
+            own_form(plan)?;
         }
     }
     // P5-2a and ADR 0029: a plan bound to a game by a Topo or by manual steps.

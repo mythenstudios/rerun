@@ -7,6 +7,8 @@
 //! - F-G2 a `BattlEye` folder: `patch` refused per variant (anti-cheat, `compat_layer`) while
 //!   each issue keeps its own `when`; the CPU rule only warned.
 //! - F-G3 the lookup before the game: no index, no Topo for another app.
+//! - F-G4 own settings without a Topo (E-1b): refused where a Topo matches; the candidates
+//!   with the form's facts (anti-cheat, live state, processors, bitness) and a plan without one.
 
 use std::path::Path;
 
@@ -133,4 +135,82 @@ fn f_g3_the_lookup_before_the_game() {
     assert!(matches!(v.lookup, Lookup::NoIndex));
     let v = game(&sys(), 221);
     assert!(matches!(v.lookup, Lookup::NoTopo { seq: 1, ref aside } if aside.is_empty()));
+}
+
+fn guarded<R>(sys: &FakeSystem, f: impl FnOnce(&flow::Guarded<'_>) -> R) -> R {
+    let http = FakeHttp::default();
+    let install = Ok(Path::new(INSTALL).to_path_buf());
+    let g = flow::guard(Env {
+        sys,
+        http: &http,
+        install: &install,
+    })
+    .map_err(|_| "guard")
+    .unwrap();
+    f(&g)
+}
+
+/// F-G4 (ADR 0029, E-1b review S2/S4): own settings with `Manual.exe` on a game whose Topo
+/// matches are refused by the flow; without a Topo the candidates come with what the form
+/// needs, and the plan is made.
+#[test]
+fn f_g4_own_settings_without_a_topo_in_the_flow() {
+    use rerun_core::path::RelPath;
+    use rerun_core::plan::{Manual, ManualExe, ManualLaunch, ManualMethod};
+    use rerun_core::prim::CpuRuleSpec;
+    let m = Manual {
+        launch: Some(ManualLaunch {
+            cpu: Some(CpuRuleSpec {
+                max_threads: Some(8),
+                ..CpuRuleSpec::default()
+            }),
+            ..ManualLaunch::default()
+        }),
+        layers: Vec::new(),
+        exe: Some(ManualExe {
+            main_exe: RelPath::parse("game.exe").unwrap(),
+        }),
+    };
+    // A matching Topo names the executables.
+    let r = guarded(&sys(), |g| {
+        flow::plan_own(g, 220, &m).map_err(|_| "lookup").unwrap()
+    });
+    assert!(
+        matches!(r, flow::OwnLookup::Topo),
+        "not refused as a Topo game"
+    );
+    // No index: the candidates with the form's facts, and a plan.
+    let bare = lm_sys(false, &steps(8));
+    let v = guarded(&bare, |g| {
+        flow::candidates(g, 220).map_err(|_| "candidates").unwrap()
+    });
+    let names: Vec<&str> = v.candidates.exes.iter().map(|c| c.path.as_str()).collect();
+    assert_eq!(names, ["game.exe", "FFLauncher.exe"]);
+    assert!(!v.anti_cheat);
+    assert!(!v.kept_run);
+    assert_eq!(v.rule_txn, None);
+    assert_eq!(v.live, None);
+    assert_eq!(v.default_method, ManualMethod::Direct);
+    assert_eq!(v.logical, Some(32));
+    assert!(!v.steps.is_empty());
+    assert_eq!(
+        v.bitness(&RelPath::parse("game.exe").unwrap()),
+        Some(rerun_core::flow::Bitness::X86)
+    );
+    let r = guarded(&bare, |g| {
+        flow::plan_own(g, 220, &m).map_err(|_| "lookup").unwrap()
+    });
+    match r {
+        flow::OwnLookup::Own(o) => assert!(o.planned.is_ok()),
+        _ => panic!("not planned without a Topo"),
+    }
+    // A BattlEye folder: the anti-cheat rule applies up front.
+    bare.fake_fs()
+        .mkdir_all(Path::new(&format!(r"{G}\BattlEye")))
+        .unwrap();
+    bare.fake_fs().sync_all();
+    let v = guarded(&bare, |g| {
+        flow::candidates(g, 220).map_err(|_| "candidates").unwrap()
+    });
+    assert!(v.anti_cheat);
 }

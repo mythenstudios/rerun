@@ -102,7 +102,9 @@ pub use open::{
     DataFolder, LinkRef, OpenError, Report, data_folder, open_data_folder, open_url, report,
     source_url,
 };
-pub use own::{CandidatesView, OwnPicked, SteamStart, candidates, plan_own, steam_start};
+pub use own::{
+    CandidatesView, OwnLookup, OwnPicked, SteamStart, candidates, plan_own, steam_start,
+};
 pub use packages::{
     DownloadNeed, FetchError, FetchKind, Fetched, NeedState, PackageNeed, Progress, fetch, need,
     redirect_hosts,
