@@ -73,11 +73,14 @@ pub enum Command {
         /// repeat for both.
         #[arg(long = "layer", value_parser = layer_arg)]
         layers: Vec<TokenName>,
-        /// The game's executable, for a game without a matched Topo (a later version).
+        /// The game's executable, for a game without a matched Topo: one of the executables
+        /// Rerun finds in its folder (plan with your own settings and without --exe to list
+        /// them).
         #[arg(long, value_parser = rel_arg)]
         exe: Option<RelPath>,
-        /// Steam's launch entry for your own rule (the program Steam starts on Play), only where
-        /// the game's Topo names none.
+        /// Steam's launch entry for your own rule (the program Steam starts on Play): for a game
+        /// without a matched Topo one of its executables (default: the last one you chose, else
+        /// --exe), with a Topo only where it names none.
         #[arg(long, value_parser = rel_arg)]
         start: Option<RelPath>,
         /// Show the plan only; store nothing.

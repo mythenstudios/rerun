@@ -241,6 +241,21 @@ fn plan_command<W: io::Write, E: io::Write>(
         ]);
         return Exit::Usage;
     }
+    // ADR 0029 slice E-1b: `--exe` names the executable of a game without a matched Topo;
+    // fixes and options come only from a Topo.
+    if manual.as_ref().is_some_and(|m| m.exe.is_some())
+        && (!picks.is_empty() || !choices.is_empty())
+    {
+        let _ = err.lines(&[
+            Message::Usage {
+                what: "--exe is for a game without a matched Topo; --pick and --set need one",
+                why: None,
+                value: None,
+            },
+            Message::UsageHelp,
+        ]);
+        return Exit::Usage;
+    }
     match cli::app_id(target) {
         Some(app_id) => {
             let sel = rerun_core::flow::Selection {

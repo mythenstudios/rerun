@@ -16,6 +16,11 @@
 //!   transactions too, P5-6a) and [`orphans`] the firewall alone; [`launch_lines`] types each last
 //!   start with its note and [`launch_of`] picks a game's.
 //!
+//! Own settings without a Topo (ADR 0029 slice E-1b, `flow/own.rs`): [`candidates`] lists the
+//! executables of a game folder the user may name, with what the last start says about Steam's
+//! launch entry ([`SteamStart`]); [`plan_own`] plans own settings for a game without a matched
+//! Topo and gives a [`Planned`] like [`plan`].
+//!
 //! Write side (P5-2a, [`write`]): [`plan`] (a Topo and the picked variants) and [`plan_steps`]
 //! (a step file) read only and give a [`Planned`]; the caller shows its preview and calls
 //! [`shown`]; [`store`] creates Rerun's folder only then; [`load_stored`] reads a stored plan
@@ -69,6 +74,7 @@ mod history;
 mod launch;
 mod library;
 mod open;
+mod own;
 mod packages;
 mod revert;
 mod settings;
@@ -96,6 +102,7 @@ pub use open::{
     DataFolder, LinkRef, OpenError, Report, data_folder, open_data_folder, open_url, report,
     source_url,
 };
+pub use own::{CandidatesView, OwnPicked, SteamStart, candidates, plan_own, steam_start};
 pub use packages::{
     DownloadNeed, FetchError, FetchKind, Fetched, NeedState, PackageNeed, Progress, fetch, need,
     redirect_hosts,

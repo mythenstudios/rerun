@@ -26,14 +26,19 @@
 //!   [`prim::plan`] unchanged, so the plan has the bytes of a step file with the same steps,
 //!   plus [`Plan::source`] (the index's SHA-256, the Topo, the picks and the choices).
 //!
+//! - [`plan_manual`] (ADR 0029, slice E-1b): the user's own settings for a game without a
+//!   matched Topo, on the executables [`read_candidates`] finds (module `manual`).
+//!
 //! `appinfo.vdf` is not read (L9): `launch.start` comes only from the Topo. `when` is never
 //! authorisation; the plan's checks are those of the planners.
 
+mod manual;
 pub mod policy;
 pub mod when;
 
 use std::fmt;
 
+pub use manual::{Candidates, ExeCandidate, plan_manual, read_candidates};
 pub use policy::{ANTI_CHEAT_RULES, AcRule, StepKind, anti_cheat_rule};
 pub use when::Tri;
 
@@ -371,10 +376,18 @@ impl AntiCheatState {
 
 /// The anti-cheat state of `topo` with what was found.
 pub fn anti_cheat_state(topo: &Topo, scan: &AntiCheatScan) -> AntiCheatState {
+    ac_state(
+        topo.anti_cheat.as_ref().map_or(&[][..], |a| &a.dead[..]),
+        scan,
+    )
+}
+
+/// The anti-cheat state with what was found, `dead` the systems released as dead (a Topo's
+/// `anti_cheat.dead`; none without a Topo, ADR 0029).
+fn ac_state(dead: &[AntiCheat], scan: &AntiCheatScan) -> AntiCheatState {
     if scan.is_clear() {
         return AntiCheatState::Clear;
     }
-    let dead = topo.anti_cheat.as_ref().map_or(&[][..], |a| &a.dead[..]);
     let found = scan.systems();
     let live: Vec<AntiCheat> = found
         .iter()
@@ -857,6 +870,55 @@ pub enum EngineError {
          names its executables"
     )]
     ManualExe,
+    /// The user's own settings for a game without a matched Topo name no main executable
+    /// (ADR 0029, slice E-1b).
+    #[error(
+        "this game has no matched Topo: name its executable with --exe <path> (one of the \
+         executables Rerun finds in its folder)"
+    )]
+    ManualNoExe,
+    /// A main executable or start of the user's own settings that is not one of the game's
+    /// candidates now (ADR 0029, slice E-1b): never a free path.
+    #[error(
+        "{exe} is not one of the executables Rerun finds in this game's folder (a game, \
+         launcher or helper program for x86 or x64); choose one of them"
+    )]
+    NotCandidate {
+        /// The name as given (escaped).
+        exe: String,
+    },
+    /// The main executable of the user's own settings cannot be read and hashed (slice E-1b).
+    #[error("the executable {exe} cannot be read: {why}")]
+    ManualExeUnreadable {
+        /// The executable (escaped).
+        exe: String,
+        /// Why (Rerun's text).
+        why: String,
+    },
+    /// The live launch profile starts an executable that is not one of the game's candidates
+    /// now (a game without a matched Topo, slice E-1b).
+    #[error(
+        "the launch profile of transaction {txn} starts {exe}, which is not one of the \
+         executables Rerun finds in this game's folder now; undo or forget {txn} first"
+    )]
+    RunNotCandidate {
+        /// The transaction.
+        txn: crate::journal::TxnId,
+        /// The executable (escaped).
+        exe: String,
+    },
+    /// The live launch profile starts another executable than the main executable the user's
+    /// own settings name (slice E-1b): the game runs that one.
+    #[error(
+        "the launch profile of transaction {txn} starts {exe}; name it with --exe, or undo \
+         {txn} first"
+    )]
+    ManualRunMain {
+        /// The transaction.
+        txn: crate::journal::TxnId,
+        /// The executable (escaped).
+        exe: String,
+    },
     /// The anti-cheat rule refuses a part of the user's own settings (ADR 0029).
     #[error(
         "anti-cheat found: Rerun does not set {} of your own settings for this game{}",
@@ -1299,7 +1361,9 @@ pub enum Warning {
 /// A plan of a Topo with what the user should know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopoPlan {
-    /// The plan, with [`Plan::source`].
+    /// The plan, with [`Plan::source`] (a Topo plan) or with [`Plan::manual`] and its
+    /// `Manual.exe` and no source (own settings for a game without a matched Topo,
+    /// [`plan_manual`]).
     pub plan: Plan,
     /// The steps given to the planners (the same as in a step file).
     pub steps: Vec<Step>,
@@ -2330,6 +2394,8 @@ mod launch_tests;
 mod manual_tests;
 #[cfg(test)]
 mod option_tests;
+#[cfg(test)]
+mod own_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

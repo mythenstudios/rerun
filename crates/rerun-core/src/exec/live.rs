@@ -271,6 +271,10 @@ fn scan(j: &Journal<'_>, l: &Listing, name: Option<&RelPath>, game: Option<RootI
                 live.manual.launch.clone_from(&m.launch);
                 live.launch_txn = Some(t.id);
             }
+            // Slice E-1b: the main executable of own settings for a game without a Topo.
+            if m.exe.is_some() {
+                live.manual.exe.clone_from(&m.exe);
+            }
             for l in &m.layers {
                 live.flags.retain(|(x, _)| x != l);
                 live.flags.push((l.clone(), t.id));

@@ -25,15 +25,19 @@
 
 use std::io::Write;
 
+use rerun_core::catalog::model::Arch;
 use rerun_core::catalog::model::{GpuRequirement, Kind, Status, VariantStatus};
 use rerun_core::catalog::{Aside, Topo};
 use rerun_core::escape;
-use rerun_core::flow::{self, Found, GameRefusal, Lookup, OwnedReport, Selection};
+use rerun_core::flow::{self, Found, GameRefusal, Lookup, OwnedReport, Selection, SteamStart};
+use rerun_core::path::RelPath;
 use rerun_core::plan::{Manual, ManualMethod};
 use rerun_core::prim::{
     CpuRuleSpec, ExcludeFirstSpec, MethodSpec, ModeSpec, PreferL3Spec, PreferSpec, PrioritySpec,
 };
-use rerun_core::topo::{AntiCheatState, ExeState, GameFacts, LaunchParts, PartFrom, Warning};
+use rerun_core::topo::{
+    AntiCheatState, Candidates, EngineError, ExeState, GameFacts, LaunchParts, PartFrom, Warning,
+};
 
 use crate::cli::Exit;
 use crate::host::{Host, fail, gate, shown};
@@ -200,13 +204,26 @@ fn variant_status(s: VariantStatus) -> &'static str {
 /// flag of the token form `[A-Z0-9_]`.
 fn manual_text(m: &Manual, resolved: Option<MethodSpec>) -> String {
     let mut parts: Vec<String> = Vec::new();
+    // Slice E-1b: without a Topo the default method is `direct`, and the plan names the main
+    // executable.
+    let default = if m.exe.is_some() {
+        "the default"
+    } else {
+        "the Topo's"
+    };
+    if let Some(e) = &m.exe {
+        parts.push(format!(
+            "main executable {}",
+            escape::path(e.main_exe.as_str())
+        ));
+    }
     if let Some(l) = &m.launch {
         // Security F5 of E-1a: the method as resolved, also when it is the Topo's.
         parts.push(match (l.method, resolved) {
             (Some(ManualMethod::Direct), _) => "method direct".to_owned(),
             (Some(ManualMethod::Watch), _) => "method watch".to_owned(),
-            (None, Some(r)) => format!("method {} (the Topo's)", method(r)),
-            (None, None) => "the Topo's launch method".to_owned(),
+            (None, Some(r)) => format!("method {} ({default})", method(r)),
+            (None, None) => format!("{default} launch method"),
         });
         if let Some(s) = &l.start {
             parts.push(format!("start {}", escape::path(s.as_str())));
@@ -581,11 +598,18 @@ fn run<W: Write, E: Write>(
         }
         return Ok(print(out, err, &m, Exit::Report));
     }
+    // ADR 0029 slice E-1b: own settings that name the executable are for a game without a
+    // matched Topo.
+    if let Some(m) = sel.manual.as_ref().filter(|m| m.exe.is_some()) {
+        return own(host, g, app_id, m, dry_run, out, err);
+    }
     let lookup = flow::plan(&g, app_id, sel).map_err(|r| refusal(out, err, r))?;
-    // ADR 0029: own settings for a game without a matched Topo come with slice E-1b.
+    // ADR 0029 slice E-1b: own settings for a game without a matched Topo need `--exe`; the
+    // executables to choose from are listed.
     let no_topo = matches!(
         &lookup,
-        Lookup::NoTopo { .. }
+        Lookup::NoIndex
+            | Lookup::NoTopo { .. }
             | Lookup::Read {
                 found: Found::NoMatch(_),
                 ..
@@ -595,9 +619,13 @@ fn run<W: Write, E: Write>(
         Ok(x) => x,
         Err(exit) => {
             if no_topo && sel.manual.is_some() {
-                let _ = out
-                    .line(&Message::Topo(TopoMsg::ManualNeedsTopo))
-                    .and_then(|()| out.flush());
+                let mut m = vec![Message::Topo(TopoMsg::ManualNeedsExe)];
+                // The game folder may not open (not installed): the line above stands alone.
+                if let Ok(v) = flow::candidates(&g, app_id) {
+                    m.extend(candidate_lines(&v.candidates));
+                    m.extend(steam_start_line(&v.steam_start, None));
+                }
+                return Ok(print(out, err, &m, exit));
             }
             return Ok(exit);
         }
@@ -640,6 +668,90 @@ fn run<W: Write, E: Write>(
             let mut all = lead;
             all.extend(before);
             show_and_store(host, g, p, &all, dry_run, out, err)
+        }
+    }
+}
+
+/// The executables a user may name for a game without a matched Topo (slice E-1b).
+fn candidate_lines(c: &Candidates) -> Vec<Message<'static>> {
+    let mut m = vec![Message::Topo(TopoMsg::Candidates {
+        complete: c.complete,
+        none: c.exes.is_empty(),
+    })];
+    m.extend(c.exes.iter().map(|e| {
+        Message::Topo(TopoMsg::Candidate {
+            role: e.role.to_string(),
+            arch: match e.arch {
+                Arch::X86 => "x86",
+                Arch::X64 => "x64",
+            },
+            main: e.main,
+            path: escape::path(e.path.as_str()).into_owned().to_string(),
+        })
+    }));
+    m
+}
+
+/// What the last start says about Steam's launch entry (ADR 0029, S5), unless it names the
+/// start of this plan (`planned`).
+fn steam_start_line(s: &SteamStart, planned: Option<&RelPath>) -> Option<Message<'static>> {
+    match s {
+        SteamStart::Unknown => None,
+        SteamStart::Candidate(p) if planned.is_some_and(|x| x == p) => None,
+        SteamStart::Candidate(p) => Some(Message::Topo(TopoMsg::SteamStartCandidate {
+            path: escape::path(p.as_str()).into_owned().to_string(),
+        })),
+        // Escaped by the core already (untrusted).
+        SteamStart::NotCandidate(name) => Some(Message::Topo(TopoMsg::SteamStartUnknown {
+            name: name.clone(),
+        })),
+    }
+}
+
+/// `rerun plan <app-id> --exe <path> …`: own settings for a game without a matched Topo (ADR
+/// 0029, slice E-1b), then the same preview and storage as every plan.
+fn own<W: Write, E: Write>(
+    host: &Host<'_>,
+    g: flow::Guarded<'_>,
+    app_id: u32,
+    m: &Manual,
+    dry_run: bool,
+    out: &mut Out<W>,
+    err: &mut Out<E>,
+) -> Result<Exit, Exit> {
+    let o = flow::plan_own(&g, app_id, m).map_err(|r| refusal(out, err, r))?;
+    let mut before = vec![Message::Topo(TopoMsg::OwnHeading { app_id })];
+    match o.planned {
+        Err(e) => {
+            // A name that is not a candidate: the ones to choose from.
+            if matches!(
+                &e,
+                flow::PlanRefusal::Engine(x) if matches!(**x, EngineError::NotCandidate { .. })
+            ) {
+                before.extend(candidate_lines(&o.candidates));
+            }
+            before.extend(steam_start_line(&o.steam_start, None));
+            Err(failed(out, err, &before, &e.to_string()))
+        }
+        Ok(p) => {
+            // The selection as planned: the executables in their stored spelling, the start
+            // resolved.
+            let recorded = p.preview().manual.clone().unwrap_or_else(|| m.clone());
+            before.push(Message::Topo(TopoMsg::Manual {
+                set: manual_text(&recorded, p.parts().map(|x| x.method)),
+            }));
+            let planned = recorded.launch.as_ref().and_then(|l| l.start.as_ref());
+            before.extend(steam_start_line(&o.steam_start, planned));
+            before.extend(p.warnings().iter().map(|w| {
+                Message::Topo(TopoMsg::Warning {
+                    text: warning_text(w),
+                })
+            }));
+            if let Some(parts) = p.parts() {
+                before.extend(parts_lines(parts));
+            }
+            before.push(Message::Blank);
+            show_and_store(host, g, p, &before, dry_run, out, err)
         }
     }
 }

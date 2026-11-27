@@ -22,6 +22,12 @@
 //! - C-TE20 the user's own settings by flags (ADR 0029, E-1a): the preview with the origin "from
 //!   Advanced", apply and revert, the engine's refusals, the form before any system access, a
 //!   step file, a game without a Topo.
+//! - C-TE21 own settings for a game without a matched Topo (ADR 0029, E-1b): without --exe the
+//!   executables to choose from; --exe plans (no index, a Topo that no longer matches), the
+//!   preview names the main executable and the start; a name that is no candidate is refused
+//!   with the list; --exe with --pick is a usage error; apply and revert bring the game folder
+//!   and the profiles back; the last start's `steam_start` is offered when it is a candidate,
+//!   else the limit is said.
 
 use std::path::Path;
 
@@ -1449,7 +1455,8 @@ fn c_te20_own_settings_by_flags() {
         Answer::No,
         Exit::Report,
     );
-    // A game without a Topo: said, nothing planned (slice E-1b).
+    // A game without a Topo needs --exe (slice E-1b, C-TE21); app 221 is not installed, so no
+    // executable is listed.
     let r = expect(
         &sys,
         &["plan", "221", "--cpu", "max_threads=4", "--dry-run"],
@@ -1457,9 +1464,187 @@ fn c_te20_own_settings_by_flags() {
         Exit::Refused,
     );
     assert!(
-        r.stdout.contains("need a game with a matched Topo"),
+        r.stdout.contains("name its executable with --exe <path>"),
+        "{}",
+        r.stdout
+    );
+    assert!(
+        !r.stdout.contains("the executables you may name"),
         "{}",
         r.stdout
     );
     assert_eq!(plans(&sys), 2, "only the plans applied above are stored");
+}
+
+/// The launch result of app 220's profile: `path_mismatch`, Steam started `name`.
+fn mismatch(sys: &FakeSystem, name: &str) {
+    let id = rerun_core::plan::profile_id(220).to_string();
+    let body = format!(
+        "rerun-result 1\nprofile={id}\ntime=1762600000\nrule=skipped:path_mismatch\ncpu=none\n\
+         priority=none\ncheck=none\nstart=created\nrule_child=none\nmethod=direct\n\
+         steam_start={name}\n"
+    );
+    let p = format!(r"{RERUN}\launch\{id}.result");
+    let _ = sys.fake_fs().remove_abs(Path::new(&p));
+    sys.fake_fs()
+        .put_file(Path::new(&p), body.as_bytes())
+        .unwrap();
+    sys.fake_fs().sync_all();
+}
+
+/// C-TE21 (ADR 0029, E-1b): own settings for a game without a matched Topo.
+#[test]
+fn c_te21_own_settings_without_a_topo() {
+    // No index: no Topo. Without --exe the executables to choose from.
+    let sys = lm_sys(false, &steps(8));
+    let rule = ["--cpu", "max_threads=8,smt=false"];
+    let r = expect(
+        &sys,
+        &[&["plan", "220"][..], &rule, &["--dry-run"]].concat(),
+        Answer::No,
+        Exit::Refused,
+    );
+    for line in [
+        "no signed index",
+        "name its executable with --exe <path>",
+        "\nthe executables you may name (--exe, --start):\n",
+        "\n  game.exe (game, x86, ranked main executable)\n",
+        "\n  FFLauncher.exe (launcher, x64)\n",
+    ] {
+        assert!(r.stdout.contains(line), "{line}\n{}", r.stdout);
+    }
+    // --exe plans; the start is the main executable by default.
+    let own = [&["plan", "220", "--exe", "game.exe"][..], &rule].concat();
+    let r = expect(
+        &sys,
+        &[&own[..], &["--dry-run"]].concat(),
+        Answer::No,
+        Exit::Report,
+    );
+    for line in [
+        "app 220: your own settings for a game without a matched Topo (nothing here is checked \
+         by a Topo)\n",
+        "\nyour own settings (Advanced, not checked by a Topo): main executable game.exe, method \
+         direct (the default), start game.exe, cpu max_threads=8,smt=false\n",
+        "\n  cpu rule and priority, from Advanced (your own setting, not checked)\n",
+        "main executable: game.exe",
+    ] {
+        assert!(r.stdout.contains(line), "{line}\n{}", r.stdout);
+    }
+    assert!(!r.stdout.contains("from Topo"), "{}", r.stdout);
+    assert_eq!(plans(&sys), 0, "a dry run stores nothing");
+    // Not a candidate: refused, with the list; with --pick a usage error.
+    let r = expect(
+        &sys,
+        &[
+            &["plan", "220", "--exe", "missing.exe"][..],
+            &rule,
+            &["--dry-run"],
+        ]
+        .concat(),
+        Answer::No,
+        Exit::Refused,
+    );
+    assert!(
+        r.stderr
+            .contains("missing.exe is not one of the executables Rerun finds"),
+        "{}",
+        r.stderr
+    );
+    assert!(r.stdout.contains("\n  game.exe (game, x86"), "{}", r.stdout);
+    let r = expect(
+        &sys,
+        &[&own[..], &["--pick", "cores/limit", "--dry-run"]].concat(),
+        Answer::No,
+        Exit::Usage,
+    );
+    assert!(
+        r.stderr
+            .contains("--exe is for a game without a matched Topo"),
+        "{}",
+        r.stderr
+    );
+    // Stored, applied, reverted: back to before.
+    let profiles = format!(r"{RERUN}\profiles");
+    let before = crate::tests::snap_dirs(&sys, &[G]);
+    let h = crate::tests::hash_of(&expect(&sys, &own, Answer::No, Exit::Report));
+    let t = crate::tests::txn_of(&expect(
+        &sys,
+        &["apply", h.as_str(), "--yes"],
+        Answer::No,
+        Exit::Report,
+    ));
+    let applied = crate::tests::snap_dirs(&sys, &[&profiles]);
+    // The last start: Steam started the launcher, a candidate: offered.
+    mismatch(&sys, "FFLauncher.exe");
+    let r = expect(
+        &sys,
+        &[&own[..], &["--dry-run"]].concat(),
+        Answer::No,
+        Exit::Report,
+    );
+    assert!(
+        r.stdout.contains(
+            "the last start: Steam started FFLauncher.exe, not the program of the launch \
+             profile, so the rule did not apply; plan with --start FFLauncher.exe\n"
+        ),
+        "{}",
+        r.stdout
+    );
+    // Planned with it: said no more.
+    let r = expect(
+        &sys,
+        &[&own[..], &["--start", "FFLauncher.exe", "--dry-run"]].concat(),
+        Answer::No,
+        Exit::Report,
+    );
+    assert!(!r.stdout.contains("the last start"), "{}", r.stdout);
+    // A program that is no candidate: the limit.
+    mismatch(&sys, "Other.exe");
+    let r = expect(
+        &sys,
+        &[&own[..], &["--dry-run"]].concat(),
+        Answer::No,
+        Exit::Report,
+    );
+    assert!(
+        r.stdout
+            .contains("Rerun cannot tell which program Steam starts"),
+        "{}",
+        r.stdout
+    );
+    expect(
+        &sys,
+        &["revert", t.as_str(), "--yes"],
+        Answer::No,
+        Exit::Report,
+    );
+    crate::tests::same(&before, &crate::tests::snap_dirs(&sys, &[G]));
+    assert!(
+        crate::tests::snap_dirs(&sys, &[&profiles]) != applied,
+        "the profile is removed again"
+    );
+    // A Topo that no longer matches (Steam updated the game): own settings plan with --exe.
+    let sys = self::sys();
+    let exe = format!(r"{G}\game.exe");
+    sys.fake_fs().remove_abs(Path::new(&exe)).unwrap();
+    sys.fake_fs()
+        .put_file(
+            Path::new(&exe),
+            &[crate::lm_tests::x86(), vec![0x55]].concat(),
+        )
+        .unwrap();
+    sys.fake_fs().sync_all();
+    let r = expect(
+        &sys,
+        &[&own[..], &["--dry-run"]].concat(),
+        Answer::No,
+        Exit::Report,
+    );
+    assert!(
+        r.stdout
+            .contains("your own settings for a game without a matched Topo"),
+        "{}",
+        r.stdout
+    );
 }

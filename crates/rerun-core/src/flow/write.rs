@@ -81,6 +81,20 @@ impl Planned {
         self.parts.as_ref()
     }
 
+    /// A plan of own settings for a game without a matched Topo (`flow::plan_own`, ADR 0029
+    /// slice E-1b), with its warnings and the parts of its launch profile.
+    pub(super) fn of_own(
+        sys: &dyn System,
+        bytes: PlanBytes,
+        app_path: Option<RootPath>,
+        warnings: Vec<Warning>,
+        parts: Option<LaunchParts>,
+    ) -> Result<Self, PlanError> {
+        let mut p = Self::of(sys, bytes, app_path, warnings)?;
+        p.parts = parts;
+        Ok(p)
+    }
+
     fn of(
         sys: &dyn System,
         bytes: PlanBytes,

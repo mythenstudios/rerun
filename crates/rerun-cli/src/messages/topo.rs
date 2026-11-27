@@ -153,8 +153,43 @@ pub enum TopoMsg<'a> {
         /// Rerun's words for each setting (fields and values of a closed set), comma-separated.
         set: String,
     },
-    /// Advanced for a game without a matched Topo comes later (ADR 0029, slice E-1b).
-    ManualNeedsTopo,
+    /// Own settings for a game without a matched Topo need its executable (ADR 0029, slice
+    /// E-1b).
+    ManualNeedsExe,
+    /// The heading of a plan of own settings for a game without a matched Topo (slice E-1b).
+    OwnHeading {
+        /// The app.
+        app_id: u32,
+    },
+    /// The heading of the executables the user may name (slice E-1b).
+    Candidates {
+        /// The scan saw the whole folder within its bounds.
+        complete: bool,
+        /// None was found.
+        none: bool,
+    },
+    /// One executable the user may name.
+    Candidate {
+        /// `game`, `launcher`, `helper`.
+        role: String,
+        /// `x86`, `x64`.
+        arch: &'static str,
+        /// The scan ranks it as the game's main executable.
+        main: bool,
+        /// The path (escaped).
+        path: String,
+    },
+    /// The last start says Steam started this candidate, not the profile's start (ADR 0029, S5).
+    SteamStartCandidate {
+        /// The candidate's path (escaped).
+        path: String,
+    },
+    /// The last start says Steam started a program that is no single candidate: the limit of
+    /// ADR 0029.
+    SteamStartUnknown {
+        /// The file name from the result (untrusted, escaped).
+        name: String,
+    },
     /// The plan's origin.
     Source {
         /// The Topo.
@@ -331,9 +366,46 @@ impl fmt::Display for TopoMsg<'_> {
                 f,
                 "your own settings (Advanced, not checked by a Topo): {set}"
             ),
-            Self::ManualNeedsTopo => f.write_str(
-                "your own settings (--method, --cpu, --priority, --layer) need a game with a \
-                 matched Topo in this version; for a game without one they come later",
+            Self::ManualNeedsExe => f.write_str(
+                "your own settings for a game without a matched Topo: name its executable with \
+                 --exe <path> (and the program Steam starts with --start <path>, if not the \
+                 same), one of the executables Rerun finds in its folder",
+            ),
+            Self::OwnHeading { app_id } => write!(
+                f,
+                "app {app_id}: your own settings for a game without a matched Topo (nothing \
+                 here is checked by a Topo)"
+            ),
+            Self::Candidates { complete, none } => {
+                if *none {
+                    f.write_str("Rerun finds no game, launcher or helper program in the folder")?;
+                } else {
+                    f.write_str("the executables you may name (--exe, --start):")?;
+                }
+                if !complete {
+                    f.write_str(" (the folder is larger than the scan's bounds; not all seen)")?;
+                }
+                Ok(())
+            }
+            Self::Candidate {
+                role,
+                arch,
+                main,
+                path,
+            } => {
+                let main = if *main { ", ranked main executable" } else { "" };
+                write!(f, "  {path} ({role}, {arch}{main})")
+            }
+            Self::SteamStartCandidate { path } => write!(
+                f,
+                "the last start: Steam started {path}, not the program of the launch profile, so \
+                 the rule did not apply; plan with --start {path}"
+            ),
+            Self::SteamStartUnknown { name } => write!(
+                f,
+                "the last start: Steam started {name}, which is not one of the executables Rerun \
+                 finds in this folder, so the rule did not apply; Rerun cannot tell which program \
+                 Steam starts: choose another with --start, or undo the transaction"
             ),
             Self::Source { id, rev, index } => {
                 write!(f, "from Topo {id} rev {rev} of the signed index {index}")
