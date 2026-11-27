@@ -515,6 +515,7 @@ fn the_window_draws_its_first_frames_fast() {
             };
             let a = AdvancedVm {
                 view: Some(view),
+                own: None,
                 lang,
             };
             let mut g = crate::vm::game_loading(220, None, None, lang);
@@ -603,6 +604,69 @@ fn the_window_draws_its_first_frames_fast() {
             assert!(draw(), "the locked section is drawn");
             let d = ui.get_game().advanced;
             assert!(d.has_launch_note && !d.smt.enabled && d.launch_note.name == "limit");
+            // A game without a Topo (slice E-1b): the main program and the start from the
+            // candidates, the hint of the last start with its button, then the honest limit.
+            {
+                use rerun_core::catalog::model::Arch;
+                use rerun_core::detect::exe::Role;
+                use rerun_core::flow::{CandidatesView, SteamStart};
+                use rerun_core::path::RelPath;
+                use rerun_core::topo::{Candidates, ExeCandidate};
+                let cand = |p: &str, role, main| ExeCandidate {
+                    path: RelPath::parse(p).unwrap(),
+                    role,
+                    arch: Arch::X64,
+                    main,
+                };
+                let mut cv = CandidatesView {
+                    candidates: Candidates {
+                        exes: vec![
+                            cand("game.exe", Role::Game, true),
+                            cand("FFLauncher.exe", Role::Launcher, false),
+                        ],
+                        anti_cheat: Vec::new(),
+                        complete: true,
+                    },
+                    steam_start: SteamStart::Candidate(RelPath::parse("FFLauncher.exe").unwrap()),
+                    live_start: None,
+                    default_method: ManualMethod::Direct,
+                    anti_cheat: false,
+                    kept_run: false,
+                    rule_txn: None,
+                    tokens: &["DISABLEDXMAXIMIZEDWINDOWEDMODE", "HIGHDPIAWARE"],
+                    live: None,
+                    live_error: None,
+                    logical: Some(32),
+                    steps: vec![1, 2, 4, 8, 16, 31],
+                    hybrid: false,
+                };
+                let mut g = crate::vm::game_loading(220, None, None, lang);
+                *g.advanced = AdvancedVm::of_candidates(&cv, lang);
+                let sel = crate::vm::Selection::preselected(&g);
+                ui.set_game(super::game(&g, &sel));
+                assert!(draw(), "the section of a game without a Topo is drawn");
+                let d = ui.get_game().advanced;
+                assert!(d.available && d.has_main && d.has_start && d.has_steam);
+                assert_eq!(
+                    d.main.choices.row_data(0).unwrap().name,
+                    if en {
+                        "Main program: game.exe"
+                    } else {
+                        "Hauptprogramm: game.exe"
+                    }
+                );
+                assert!(d.main.choices.row_data(0).unwrap().checked);
+                assert_eq!(d.steam_name, "FFLauncher.exe");
+                assert!(!d.steam_take.is_empty() && d.steam_limit.is_empty());
+                // Not a single candidate: no button, the limit instead.
+                cv.steam_start = SteamStart::NotCandidate("other.exe".to_owned());
+                *g.advanced = AdvancedVm::of_candidates(&cv, lang);
+                ui.set_game(super::game(&g, &sel));
+                assert!(draw(), "the limit is drawn");
+                let d = ui.get_game().advanced;
+                assert!(d.steam_take.is_empty() && !d.steam_limit.is_empty());
+                assert_eq!(d.steam_name, "other.exe");
+            }
             ui.set_advanced_open(false);
         }
         ui.set_game_open(false);

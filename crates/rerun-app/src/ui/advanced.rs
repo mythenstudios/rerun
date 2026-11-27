@@ -105,6 +105,29 @@ pub(super) fn data(
         has_start: start.is_some(),
         start: start.map(|g| group(&old.start, g)).unwrap_or_default(),
         start_desc: s(&r.start_desc),
+        has_main: r.main.is_some(),
+        main: r
+            .main
+            .as_ref()
+            .map(|g| group(&old.main, g))
+            .unwrap_or_default(),
+        main_desc: s(&r.main_desc),
+        more: r.more.as_deref().map(s).unwrap_or_default(),
+        has_steam: r.steam.is_some(),
+        steam_prefix: r.steam.as_ref().map(|x| s(&x.prefix)).unwrap_or_default(),
+        steam_name: r.steam.as_ref().map(|x| shown(&x.name)).unwrap_or_default(),
+        steam_take: r
+            .steam
+            .as_ref()
+            .and_then(|x| x.take.as_deref())
+            .map(s)
+            .unwrap_or_default(),
+        steam_limit: r
+            .steam
+            .as_ref()
+            .and_then(|x| x.limit.as_deref())
+            .map(s)
+            .unwrap_or_default(),
         has_problem: r.problem.is_some(),
         problem: r.problem.as_ref().map(parts).unwrap_or_default(),
         replaces: r.replaces.as_deref().map(s).unwrap_or_default(),

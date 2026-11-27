@@ -311,7 +311,8 @@ export struct AdvSwitchData {
 
 // What the window sends back, `edit(field, value)`: 0 thread limit down, 1 thread limit up,
 // 2 SMT (0/1), 3 one cache group (0/1), 4 prefer, 5 leave out first, 6 mode, 7 method,
-// 8 priority (the position of the choice), 9 a flag (its position), 10 the program Steam starts.
+// 8 priority (the position of the choice), 9 a flag (its position), 10 the program Steam starts,
+// 11 the main program of a game without a Topo, 12 take the program Steam started last time.
 export struct AdvancedData {
     available: bool,
     name: string,
@@ -343,6 +344,15 @@ export struct AdvancedData {
     has-start: bool,
     start: AdvGroupData,
     start-desc: string,
+    has-main: bool,
+    main: AdvGroupData,
+    main-desc: string,
+    more: string,
+    has-steam: bool,
+    steam-prefix: string,
+    steam-name: string,
+    steam-take: string,
+    steam-limit: string,
     has-problem: bool,
     problem: PartsData,
     replaces: string,

@@ -72,6 +72,7 @@ fn view() -> AdvancedView {
 fn vm(v: AdvancedView, lang: Lang) -> AdvancedVm {
     AdvancedVm {
         view: Some(v),
+        own: None,
         lang,
     }
 }
@@ -427,16 +428,13 @@ fn va4_the_locks_with_their_reasons() {
         let mut v = view();
         v.start = AdvancedStart::Topo(rel("Game.exe"));
         let main = vm(v, lang);
-        assert_eq!(
-            Form::default().locks(main.view.as_ref().unwrap(), &none),
-            Locks::default()
-        );
+        assert_eq!(Form::default().locks(&main, &none), Locks::default());
 
         // A kept `run` (an option value starts another program): no `watch`, everything else free.
         let mut v = view();
         v.kept_run = true;
         let run = vm(v, lang);
-        let l = Form::default().locks(run.view.as_ref().unwrap(), &none);
+        let l = Form::default().locks(&run, &none);
         assert_eq!(
             (l.watch, l.soft, l.priority),
             (Some(LockWhy::Run), None, None)

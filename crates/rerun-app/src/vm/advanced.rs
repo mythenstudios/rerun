@@ -19,14 +19,22 @@
 //!   and comes back when the fix is unticked;
 //! - what the launcher case or a kept `run` forbids (a soft rule, a priority, the method
 //!   `watch`) is disabled with the reason, and dropped from the form when it becomes forbidden.
+//!
+//! A game without a matched Topo (slice E-1b, [`AdvancedVm::of_candidates`]) has the same section
+//! with two more choices, the main program and the program Steam starts, both from the
+//! candidates the core listed (never a free text field), and the hint of the last start
+//! (`flow::SteamStart`: offered as a button only when the core offers it, else the honest limit).
+//! The form's view of the game is then the core's candidates view as an [`AdvancedView`] whose
+//! main program is the one the form chose; the same locks apply.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use rerun_core::escape::{self, Shown};
-use rerun_core::flow::{AdvancedStart, AdvancedView, Bitness};
+use rerun_core::flow::{AdvancedStart, AdvancedView, Bitness, CandidatesView, SteamStart};
 use rerun_core::journal::TxnId;
 use rerun_core::path::RelPath;
-use rerun_core::plan::{Manual, ManualError, ManualLaunch, ManualMethod};
+use rerun_core::plan::{Manual, ManualError, ManualExe, ManualLaunch, ManualMethod};
 use rerun_core::policy::registry::TokenName;
 use rerun_core::prim::{
     CpuRuleSpec, ExcludeFirstSpec, MachineView, MachineWhy, ModeSpec, PreferL3Spec, PreferSpec,
@@ -44,8 +52,10 @@ fn tx(lang: Lang, m: Msg) -> String {
 /// and the language its words are in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdvancedVm {
-    /// The core's view of the section.
+    /// The core's view of the section (for a game without a Topo: made from [`Self::own`]).
     pub view: Option<AdvancedView>,
+    /// A game without a matched Topo: what `flow::candidates` said (slice E-1b).
+    pub own: Option<CandidatesView>,
     /// The page's language.
     pub lang: Lang,
 }
@@ -54,8 +64,80 @@ impl Default for AdvancedVm {
     fn default() -> Self {
         Self {
             view: None,
+            own: None,
             lang: Lang::En,
         }
+    }
+}
+
+/// The most programs one group of choices lists (the walk finds at most 64); a program that is
+/// chosen is listed even beyond it.
+const OWN_SHOWN: usize = 16;
+
+impl AdvancedVm {
+    /// The section of a game without a matched Topo, from the core's candidates view: the
+    /// candidates are the choices of the start, the main program comes from the form.
+    pub fn of_candidates(cv: &CandidatesView, lang: Lang) -> Self {
+        let view = AdvancedView {
+            main_exe: None,
+            bitness: Bitness::X64,
+            start: AdvancedStart::Choose(
+                cv.candidates.exes.iter().map(|c| c.path.clone()).collect(),
+            ),
+            default_method: cv.default_method,
+            anti_cheat: cv.anti_cheat,
+            kept_run: cv.kept_run,
+            rule_txn: cv.rule_txn,
+            tokens: cv.tokens,
+            live: cv.live.clone(),
+            logical: cv.logical,
+            steps: cv.steps.clone(),
+            hybrid: cv.hybrid,
+        };
+        Self {
+            view: Some(view),
+            own: Some(cv.clone()),
+            lang,
+        }
+    }
+
+    /// The core's view as the form sees it: for a game without a Topo with the main program and
+    /// its bitness the form chose.
+    fn seen(&self, form: &Form) -> Option<Cow<'_, AdvancedView>> {
+        let v = self.view.as_ref()?;
+        let Some(o) = &self.own else {
+            return Some(Cow::Borrowed(v));
+        };
+        let mut v = v.clone();
+        v.bitness = form
+            .main
+            .as_ref()
+            .and_then(|m| o.bitness(m))
+            .unwrap_or(Bitness::X64);
+        v.main_exe = form.main.clone();
+        Some(Cow::Owned(v))
+    }
+
+    /// The programs a group of choices lists: the first ones in rank order, and `chosen` when it
+    /// is a candidate beyond them.
+    fn listed(&self, chosen: Option<&RelPath>) -> Vec<RelPath> {
+        let Some(o) = &self.own else {
+            return Vec::new();
+        };
+        let mut out: Vec<RelPath> = o
+            .candidates
+            .exes
+            .iter()
+            .take(OWN_SHOWN)
+            .map(|c| c.path.clone())
+            .collect();
+        if let Some(c) = chosen
+            && !out.contains(c)
+            && let Some(found) = o.candidates.find(c)
+        {
+            out.push(found.path.clone());
+        }
+        out
     }
 }
 
@@ -87,6 +169,10 @@ pub enum Field {
     Flag(usize),
     /// The program Steam starts, at this position of the choices.
     Start(usize),
+    /// The main program of a game without a Topo, at this position of the choices.
+    Main(usize),
+    /// The program Steam started last time, offered by the core, as the start program.
+    TakeSteamStart,
 }
 
 impl Field {
@@ -105,6 +191,8 @@ impl Field {
             8 => Self::Priority(i?),
             9 => Self::Flag(i?),
             10 => Self::Start(i?),
+            11 => Self::Main(i?),
+            12 => Self::TakeSteamStart,
             _ => return None,
         })
     }
@@ -133,6 +221,8 @@ pub enum LockWhy {
     Launcher,
     /// A live option value starts another program: `watch` does not work with it.
     Run,
+    /// A game without a Topo has no program Rerun may name.
+    NoProgram,
     /// The Topo's launch method has no own launch settings.
     Unavailable,
 }
@@ -168,6 +258,8 @@ pub struct Form {
     method: Option<ManualMethod>,
     priority: Option<PrioritySpec>,
     start: Option<RelPath>,
+    /// The main program of a game without a Topo (a candidate).
+    main: Option<RelPath>,
     /// Flags chosen now (a flag that is live is not in here).
     flags: BTreeSet<String>,
 }
@@ -186,6 +278,7 @@ impl Default for Form {
             method: None,
             priority: None,
             start: None,
+            main: None,
             flags: BTreeSet::new(),
         }
     }
@@ -211,6 +304,8 @@ pub enum Problem {
     NoRestriction,
     /// The program Steam starts is not chosen.
     NeedsStart,
+    /// The main program of a game without a Topo is not chosen.
+    NeedsMain,
     /// Another refusal of the form's check (the core's text).
     Other(String),
 }
@@ -222,10 +317,7 @@ impl Form {
             return Self::default();
         };
         let mut f = Self::default();
-        let Some(live) = &v.live else {
-            return f;
-        };
-        if let Some(l) = &live.manual.launch {
+        if let Some(l) = v.live.as_ref().and_then(|x| x.manual.launch.as_ref()) {
             f.method = l.method;
             f.priority = l.priority;
             f.start = l.start.clone();
@@ -237,6 +329,28 @@ impl Form {
                 f.prefer_l3 = c.prefer_l3;
                 f.exclude = c.exclude_first;
                 f.soft = c.mode == Some(ModeSpec::Soft);
+            }
+        }
+        if let Some(o) = &a.own {
+            // The main program: the live own settings' one, else the one the scan ranks as the
+            // game's main program when it is alone, else the only candidate; the start: the live
+            // profile's (a new rule without a start keeps it, so the form shows it).
+            let exes = &o.candidates.exes;
+            let mains: Vec<_> = exes.iter().filter(|c| c.main).collect();
+            let guess = match (mains.as_slice(), exes.as_slice()) {
+                ([one], _) => Some(one.path.clone()),
+                ([], [one]) => Some(one.path.clone()),
+                _ => None,
+            };
+            f.main = v
+                .live
+                .as_ref()
+                .and_then(|x| x.manual.exe.as_ref())
+                .and_then(|e| o.candidates.find(&e.main_exe))
+                .map(|c| c.path.clone())
+                .or(guess);
+            if f.start.is_none() {
+                f.start = o.live_start.clone();
             }
         }
         f
@@ -257,8 +371,12 @@ impl Form {
             if self.start.as_ref().is_some_and(|s| !list.contains(s)) {
                 self.start = None;
             }
+            if a.own.is_none() || self.main.as_ref().is_some_and(|m| !list.contains(m)) {
+                self.main = None;
+            }
         } else {
             self.start = None;
+            self.main = None;
         }
         let live: Vec<&str> = v
             .live
@@ -310,8 +428,24 @@ impl Form {
         self.method.unwrap_or(v.default_method)
     }
 
+    /// The program Steam starts as the form has it: the chosen one, for a game without a Topo
+    /// else the main program (the core's default).
+    fn start_now(&self, own: bool) -> Option<&RelPath> {
+        self.start
+            .as_ref()
+            .or(if own { self.main.as_ref() } else { None })
+    }
+
     /// The locks (module docs) for `fixes` selected.
-    pub fn locks(&self, v: &AdvancedView, fixes: &FixSel) -> Locks {
+    pub fn locks(&self, a: &AdvancedVm, fixes: &FixSel) -> Locks {
+        match a.seen(self) {
+            Some(v) => self.locks_in(a, &v, fixes),
+            None => Locks::default(),
+        }
+    }
+
+    fn locks_in(&self, a: &AdvancedVm, v: &AdvancedView, fixes: &FixSel) -> Locks {
+        let own = a.own.is_some();
         let mut l = Locks::default();
         if matches!(v.start, AdvancedStart::Unavailable(_)) {
             l.launch = Some(LockWhy::Unavailable);
@@ -324,14 +458,19 @@ impl Form {
         } else if let Some(f) = &fixes.layer {
             l.flags = Some(LockWhy::LayerFix(f.clone()));
         }
+        if own && matches!(&v.start, AdvancedStart::Choose(list) if list.is_empty()) {
+            l.launch = Some(LockWhy::NoProgram);
+            l.flags = Some(LockWhy::NoProgram);
+        }
         if l.watch.is_none() && v.kept_run {
             l.watch = Some(LockWhy::Run);
         }
-        let start_known = !matches!(v.start, AdvancedStart::Choose(_)) || self.start.is_some();
+        let start_known =
+            !matches!(v.start, AdvancedStart::Choose(_)) || self.start_now(own).is_some();
         if start_known {
             let ok = allowed(
                 self.method_now(v),
-                v.started_is_main(self.start.as_ref()),
+                v.started_is_main(self.start_now(own)),
                 v.kept_run,
             );
             if !ok.soft {
@@ -346,12 +485,12 @@ impl Form {
 
     /// Drops what has become forbidden: the method `watch` under a lock, a soft rule or a priority
     /// the launcher case no longer allows.
-    fn normalize(&mut self, v: &AdvancedView, fixes: &FixSel) {
-        let l = self.locks(v, fixes);
+    fn normalize(&mut self, a: &AdvancedVm, fixes: &FixSel) {
+        let l = self.locks(a, fixes);
         if l.watch.is_some() && self.method == Some(ManualMethod::Watch) {
             self.method = None;
         }
-        let l = self.locks(v, fixes);
+        let l = self.locks(a, fixes);
         if l.soft.is_some() {
             self.soft = false;
         }
@@ -362,10 +501,12 @@ impl Form {
 
     /// The click on `field`: nothing when the field is locked or does not exist.
     pub fn edit(&mut self, a: &AdvancedVm, fixes: &FixSel, field: Field) {
-        let Some(v) = &a.view else {
+        let Some(seen) = a.seen(self) else {
             return;
         };
-        let l = self.locks(v, fixes);
+        let v: &AdvancedView = &seen;
+        let own = a.own.is_some();
+        let l = self.locks_in(a, v, fixes);
         let launch_free = l.launch.is_none();
         let live_flags = |t: &str| {
             v.live
@@ -425,12 +566,30 @@ impl Form {
             }
             Field::Start(i) if launch_free => {
                 if let AdvancedStart::Choose(list) = &v.start {
-                    self.start = list.get(i).cloned();
+                    if !own {
+                        self.start = list.get(i).cloned();
+                    } else if let Some(p) = a.listed(self.start_now(true)).get(i) {
+                        // No position of the list changes nothing.
+                        self.start = Some(p.clone());
+                    }
+                }
+            }
+            Field::Main(i) if own && l.launch != Some(LockWhy::NoProgram) => {
+                if let Some(p) = a.listed(self.main.as_ref()).get(i) {
+                    self.main = Some(p.clone());
+                }
+            }
+            Field::TakeSteamStart if launch_free => {
+                if let Some(o) = &a.own
+                    && let SteamStart::Candidate(p) = &o.steam_start
+                {
+                    self.start = Some(p.clone());
                 }
             }
             _ => {}
         }
-        self.normalize(v, fixes);
+        drop(seen);
+        self.normalize(a, fixes);
         if *self != before {
             self.touched = true;
         }
@@ -445,10 +604,11 @@ impl Form {
             problem: None,
             clearing: None,
         };
-        let Some(v) = &a.view else {
+        let Some(seen) = a.seen(self) else {
             return none;
         };
-        let l = self.locks(v, fixes);
+        let v: &AdvancedView = &seen;
+        let l = self.locks_in(a, v, fixes);
         let live_launch = Self::prefilled(a).launch_part(v);
         let now = self.launch_part(v);
         let launch = if l.launch.is_none() && now != live_launch {
@@ -471,12 +631,27 @@ impl Form {
         if launch.is_none() && layers.is_empty() {
             return Input { clearing, ..none };
         }
-        let m = Manual {
+        let mut m = Manual {
             launch,
             layers,
             exe: None,
         };
         match m.check() {
+            Ok(()) if a.own.is_some() => match &self.main {
+                Some(main_exe) => {
+                    m.exe = Some(ManualExe {
+                        main_exe: main_exe.clone(),
+                    });
+                    Input {
+                        manual: Some(m),
+                        ..none
+                    }
+                }
+                None => Input {
+                    problem: Some(Problem::NeedsMain),
+                    ..none
+                },
+            },
             Ok(())
                 if matches!(v.start, AdvancedStart::Choose(_))
                     && m.launch.is_some()
@@ -505,8 +680,8 @@ impl Form {
     /// What the live readout asks the worker: the rule and the program's bitness (`None`: no
     /// rule to show, or the launch part is locked).
     pub fn readout_rule(&self, a: &AdvancedVm, fixes: &FixSel) -> Option<(CpuRuleSpec, Bitness)> {
-        let v = a.view.as_ref()?;
-        if self.locks(v, fixes).launch.is_some() {
+        let v = a.seen(self)?;
+        if self.locks_in(a, &v, fixes).launch.is_some() {
             return None;
         }
         self.cpu().map(|c| (c, v.bitness))
@@ -524,8 +699,24 @@ pub fn manual_offered(g: &super::GameVm, picks: &[rerun_core::plan::Pick], m: &M
             .iter()
             .filter(|f| picks.iter().any(|p| p.variant == f.key))
     };
-    if m.exe.is_some() || m.check().is_err() {
+    if m.check().is_err() {
         return false;
+    }
+    // A game without a Topo plans with its main program and a start, both candidates now; with a
+    // Topo the plan names none (the core checks again).
+    match (&g.advanced.own, &m.exe) {
+        (None, None) => {}
+        (Some(o), Some(e)) => {
+            let start_ok = m
+                .launch
+                .as_ref()
+                .and_then(|l| l.start.as_ref())
+                .is_none_or(|s| o.candidates.find(s).is_some());
+            if o.candidates.find(&e.main_exe).is_none() || !start_ok {
+                return false;
+            }
+        }
+        _ => return false,
     }
     if let Some(l) = &m.launch {
         let watch = l.method == Some(ManualMethod::Watch);
@@ -604,6 +795,21 @@ pub struct ThreadsRender {
     pub more_on: bool,
 }
 
+/// What the last start says about the program Steam starts (a game without a Topo): a label, the
+/// program as its own element (untrusted, escaped), and either the button that takes it as the
+/// start (only when the core offers it) or the honest limit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SteamRender {
+    /// "Steam starts".
+    pub prefix: String,
+    /// The program's name or path (escaped; never part of a sentence).
+    pub name: Shown<'static>,
+    /// The button that takes it, when the core offers it and it is not the start already.
+    pub take: Option<String>,
+    /// "Rerun cannot tell which program Steam starts."
+    pub limit: Option<String>,
+}
+
 /// The whole section as it is drawn now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdvancedRender {
@@ -645,10 +851,18 @@ pub struct AdvancedRender {
     pub flags: Vec<SwitchRender>,
     /// Why the flags are locked.
     pub flags_note: Option<TextLine>,
-    /// The program Steam starts (a Topo that names none).
+    /// The program Steam starts (a Topo that names none, or no Topo).
     pub start: Option<GroupRender>,
     /// Why the program is asked.
     pub start_desc: String,
+    /// The main program (a game without a Topo).
+    pub main: Option<GroupRender>,
+    /// What the main program is for.
+    pub main_desc: String,
+    /// The choices of programs are cut at a number: how many are shown of how many.
+    pub more: Option<String>,
+    /// What the last start says about Steam's launch entry (a game without a Topo).
+    pub steam: Option<SteamRender>,
     /// What is wrong with the form.
     pub problem: Option<TextLine>,
     /// The own rule replaces the rule of a live change.
@@ -675,6 +889,7 @@ fn lock_note(why: &LockWhy, lang: Lang) -> TextLine {
         LockWhy::Launcher => TextLine::text(tx(lang, Msg::AdvLockLauncher)),
         LockWhy::Run => TextLine::text(tx(lang, Msg::AdvLockRun)),
         LockWhy::Unavailable => TextLine::text(tx(lang, Msg::AdvUnavailable)),
+        LockWhy::NoProgram => TextLine::text(tx(lang, Msg::AdvOwnNoExe)),
     }
 }
 
@@ -717,10 +932,12 @@ impl AdvancedVm {
     /// The section as it is drawn for `form` with `fixes` selected.
     pub fn render(&self, form: &Form, fixes: &FixSel) -> AdvancedRender {
         let lang = self.lang;
-        let Some(v) = &self.view else {
+        let Some(seen) = self.seen(form) else {
             return AdvancedRender::empty(lang);
         };
-        let l = form.locks(v, fixes);
+        let v: &AdvancedView = &seen;
+        let own = self.own.as_ref();
+        let l = form.locks_in(self, v, fixes);
         let launch_free = l.launch.is_none();
         let input = form.input(self, fixes);
         let live_flag = |t: &str| {
@@ -877,28 +1094,84 @@ impl AdvancedVm {
             })
             .collect();
         let start = match &v.start {
-            AdvancedStart::Choose(list) => Some(group(
+            AdvancedStart::Choose(list) => {
+                // The path is the untrusted part: its own element, never in a sentence.
+                let item = |p: &RelPath, checked: bool, on: bool| {
+                    (escape::path(p.as_str()).to_string(), checked, on)
+                };
+                let items = if own.is_some() {
+                    let now = form.start_now(true);
+                    self.listed(now)
+                        .iter()
+                        .map(|p| item(p, now == Some(p), launch_free))
+                        .collect()
+                } else {
+                    list.iter()
+                        .map(|p| item(p, form.start.as_ref() == Some(p), launch_free))
+                        .collect()
+                };
+                Some(group(lang, Msg::AdvStart, items, None))
+            }
+            _ => None,
+        };
+        let main = own.map(|_| {
+            group(
                 lang,
-                Msg::AdvStart,
-                list.iter()
+                Msg::AdvOwnMain,
+                self.listed(form.main.as_ref())
+                    .iter()
                     .map(|p| {
-                        // The path is the untrusted part: its own element, never in a sentence.
                         (
                             escape::path(p.as_str()).to_string(),
-                            form.start.as_ref() == Some(p),
-                            launch_free,
+                            form.main.as_ref() == Some(p),
+                            l.launch != Some(LockWhy::NoProgram),
                         )
                     })
                     .collect(),
                 None,
-            )),
-            _ => None,
-        };
+            )
+        });
+        let more = own
+            .map(|o| o.candidates.exes.len())
+            .filter(|n| *n > OWN_SHOWN)
+            .map(|n| {
+                tx(
+                    lang,
+                    Msg::AdvOwnMore {
+                        shown: u32::try_from(OWN_SHOWN).unwrap_or(u32::MAX),
+                        n: u32::try_from(n).unwrap_or(u32::MAX),
+                    },
+                )
+            });
+        let steam = own.and_then(|o| match &o.steam_start {
+            SteamStart::Unknown => None,
+            SteamStart::Candidate(p) => Some(SteamRender {
+                prefix: tx(lang, Msg::AdvOwnSteamStarts),
+                name: escape::path(p.as_str()).into_owned(),
+                take: (launch_free && form.start_now(true) != Some(p))
+                    .then(|| tx(lang, Msg::AdvOwnTake)),
+                limit: None,
+            }),
+            // The core's name is escaped already (escaping is idempotent).
+            SteamStart::NotCandidate(name) => Some(SteamRender {
+                prefix: tx(lang, Msg::AdvOwnSteamOther),
+                name: escape::path(name).into_owned(),
+                take: None,
+                limit: Some(tx(lang, Msg::AdvOwnLimit)),
+            }),
+        });
         AdvancedRender {
             available: true,
             name: tx(lang, Msg::AdvName),
             title: tx(lang, Msg::AdvTitle),
-            intro: tx(lang, Msg::AdvIntro),
+            intro: tx(
+                lang,
+                if own.is_some() {
+                    Msg::AdvOwnIntro
+                } else {
+                    Msg::AdvIntro
+                },
+            ),
             active: v.live.as_ref().map(|x| {
                 tx(
                     lang,
@@ -907,13 +1180,16 @@ impl AdvancedVm {
                     },
                 )
             }),
-            unavailable: matches!(v.start, AdvancedStart::Unavailable(_))
-                .then(|| tx(lang, Msg::AdvUnavailable)),
+            unavailable: match (&v.start, &l.launch) {
+                (AdvancedStart::Unavailable(_), _) => Some(tx(lang, Msg::AdvUnavailable)),
+                (_, Some(LockWhy::NoProgram)) => Some(tx(lang, Msg::AdvOwnNoExe)),
+                _ => None,
+            },
             cpu_heading: tx(lang, Msg::AdvCpuHeading),
             launch_note: l
                 .launch
                 .as_ref()
-                .filter(|w| **w != LockWhy::Unavailable)
+                .filter(|w| !matches!(w, LockWhy::Unavailable | LockWhy::NoProgram))
                 .map(|w| lock_note(w, lang)),
             threads,
             smt: switch(Msg::AdvSmt, Msg::AdvSmtDesc, form.smt),
@@ -925,9 +1201,24 @@ impl AdvancedVm {
             priority,
             flags_label: tx(lang, Msg::AdvFlags),
             flags,
-            flags_note: l.flags.as_ref().map(|w| lock_note(w, lang)),
+            flags_note: l
+                .flags
+                .as_ref()
+                .filter(|w| **w != LockWhy::NoProgram)
+                .map(|w| lock_note(w, lang)),
             start,
-            start_desc: tx(lang, Msg::AdvStartDesc),
+            start_desc: tx(
+                lang,
+                if own.is_some() {
+                    Msg::AdvOwnStartDesc
+                } else {
+                    Msg::AdvStartDesc
+                },
+            ),
+            main,
+            main_desc: tx(lang, Msg::AdvOwnMainDesc),
+            more,
+            steam,
             problem: input.problem.as_ref().map(|p| problem_line(p, lang)),
             replaces: input
                 .manual
@@ -949,8 +1240,8 @@ impl AdvancedVm {
     /// The first thing the readout says when no rule is asked of the worker: nothing limited, or
     /// the launch part is a chosen fix's.
     pub fn readout_local(&self, form: &Form, fixes: &FixSel) -> Option<ReadoutVm> {
-        let v = self.view.as_ref()?;
-        let l = form.locks(v, fixes);
+        let v = self.seen(form)?;
+        let l = form.locks_in(self, &v, fixes);
         let m = if l.launch.is_some() {
             Msg::AdvReadLocked
         } else if form.cpu().is_none() {
@@ -971,6 +1262,7 @@ fn problem_line(p: &Problem, lang: Lang) -> TextLine {
         Problem::NoRule => TextLine::text(tx(lang, Msg::AdvErrNoRule)),
         Problem::NoRestriction => TextLine::text(tx(lang, Msg::AdvErrNoRestriction)),
         Problem::NeedsStart => TextLine::text(tx(lang, Msg::AdvNeedsStart)),
+        Problem::NeedsMain => TextLine::text(tx(lang, Msg::AdvNeedsMain)),
         Problem::Other(s) => TextLine::named(
             format!("{} ", tx(lang, Msg::AdvErrOther)),
             escape::text(s).into_owned(),
@@ -1022,6 +1314,10 @@ impl AdvancedRender {
             flags_note: None,
             start: None,
             start_desc: String::new(),
+            main: None,
+            main_desc: String::new(),
+            more: None,
+            steam: None,
             problem: None,
             replaces: None,
             undo_hint: None,

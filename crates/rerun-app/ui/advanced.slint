@@ -220,6 +220,20 @@ export component AdvancedSection inherits VerticalLayout {
                 accessible-role: AccessibleRole.text;
                 accessible-label: root.data.unavailable;
             }
+            // A game without a Topo: which program is the main one, from the candidates.
+            if root.data.has-main: VerticalLayout {
+                spacing: Theme.s2;
+                Muted {
+                    text: root.data.main-desc;
+                }
+
+                Group {
+                    g: root.data.main;
+                    chosen(i) => {
+                        root.edit(11, i);
+                    }
+                }
+            }
             SubHeading {
                 text: root.data.cpu-heading;
             }
@@ -239,6 +253,57 @@ export component AdvancedSection inherits VerticalLayout {
                     g: root.data.start;
                     chosen(i) => {
                         root.edit(10, i);
+                    }
+                }
+
+                if root.data.more != "": Muted {
+                    text: root.data.more;
+                }
+                // What the last start says: the program is untrusted text in its own element,
+                // the button is there only when the core offers the program as a start.
+                if root.data.has-steam: VerticalLayout {
+                    spacing: Theme.s2;
+                    HorizontalLayout {
+                        spacing: Theme.s2;
+                        accessible-role: AccessibleRole.text;
+                        accessible-label: root.data.steam-prefix + " " + root.data.steam-name;
+                        Text {
+                            text: root.data.steam-prefix;
+                            color: Theme.text;
+                            font-size: Theme.fs-m;
+                            vertical-alignment: top;
+                            accessible-role: none;
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.data.steam-name;
+                            color: Theme.strong;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.fs-m;
+                            wrap: word-wrap;
+                            accessible-role: none;
+                        }
+                    }
+
+                    if root.data.steam-take != "": HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            text: root.data.steam-take;
+                            accessible-label: root.data.steam-take + ": " + root.data.steam-name;
+                            enabled: !Modal.open;
+                            activated => {
+                                root.edit(12, 0);
+                            }
+                        }
+                    }
+                    if root.data.steam-limit != "": Text {
+                        text: root.data.steam-limit;
+                        color: Theme.text;
+                        font-size: Theme.fs-m;
+                        wrap: word-wrap;
+                        accessible-role: AccessibleRole.text;
+                        accessible-label: root.data.steam-limit;
                     }
                 }
             }

@@ -1090,11 +1090,22 @@ fn every() -> Vec<Msg> {
         AdvSumMethod { watch: true },
         AdvSumPriority,
         AdvSumFlags { n: 2 },
+        AdvOwnIntro,
+        AdvOwnMain,
+        AdvOwnMainDesc,
+        AdvOwnStartDesc,
+        AdvOwnSteamStarts,
+        AdvOwnSteamOther,
+        AdvOwnTake,
+        AdvOwnLimit,
+        AdvOwnNoExe,
+        AdvNeedsMain,
+        AdvOwnMore { shown: 16, n: 40 },
     ]
 }
 
 /// The number of messages: one more than the highest [`ordinal`].
-const COUNT: usize = 799;
+const COUNT: usize = 810;
 
 /// A message's position in the enum. The `match` is exhaustive: a new variant does not compile
 /// without an ordinal here, and [`every_ordinal_is_listed`] fails until [`every`] lists it.
@@ -1901,6 +1912,17 @@ fn ordinal(m: Msg) -> usize {
         AdvSumMethod { .. } => 796,
         AdvSumPriority => 797,
         AdvSumFlags { .. } => 798,
+        AdvOwnIntro => 799,
+        AdvOwnMain => 800,
+        AdvOwnMainDesc => 801,
+        AdvOwnStartDesc => 802,
+        AdvOwnSteamStarts => 803,
+        AdvOwnSteamOther => 804,
+        AdvOwnTake => 805,
+        AdvOwnLimit => 806,
+        AdvOwnNoExe => 807,
+        AdvNeedsMain => 808,
+        AdvOwnMore { .. } => 809,
     }
 }
 
@@ -1936,7 +1958,7 @@ fn every_ordinal_is_listed() {
     let missing: Vec<usize> = (0..COUNT).filter(|i| !seen[*i]).collect();
     assert!(missing.is_empty(), "ordinals not in every(): {missing:?}");
     // COUNT is right: the last variant has the highest ordinal.
-    assert_eq!(ordinal(Msg::AdvSumFlags { n: 1 }), COUNT - 1);
+    assert_eq!(ordinal(Msg::AdvOwnMore { shown: 1, n: 2 }), COUNT - 1);
 }
 
 #[test]

@@ -959,6 +959,14 @@ fn game_page_view(
         }
         Err(e) => (vm::game_refused(app_id, name, &e, lang), None),
     };
+    // A game without a matched Topo: the executables the user may name (ADR 0029, slice E-1b;
+    // the game folder read with the core's bounded scan, only here and when a plan is asked).
+    if let Some(v) = &view
+        && without_topo(v)
+        && let Ok(cv) = flow::candidates(g, app_id)
+    {
+        page.advanced = Box::new(vm::AdvancedVm::of_candidates(&cv, lang));
+    }
     if let Some(Ok(j)) = g.app().map(|app| flow::journal(app, Heads::Open)) {
         let mut cards = vm::cards(&j.status, &session.names, lang);
         cards.retain(|c| c.app_id == Some(app_id));
@@ -976,6 +984,15 @@ fn game_page_view(
     }
     session.pages.insert(app_id, fix_key(&page));
     (page, view)
+}
+
+/// Whether the lookup found no usable Topo for the game: no index, none for the app, or none that
+/// matches (the case `flow::plan_own` plans; a refused or damaged index is not).
+fn without_topo(v: &GameView) -> bool {
+    match &v.lookup {
+        Lookup::NoIndex | Lookup::NoTopo { .. } => true,
+        Lookup::Read { found, .. } => matches!(found, Found::NoMatch(_)),
+    }
 }
 
 /// The Steam launch option on the cards that hold a launch profile: the core's launch view of the
@@ -1026,6 +1043,7 @@ fn fix_key(page: &GameVm) -> PageKey {
             .collect(),
         notice: page.options.notice.is_some(),
         advanced: page.advanced.view.clone(),
+        own: page.advanced.own.clone(),
     }
 }
 
@@ -1040,6 +1058,8 @@ pub(crate) struct PageKey {
     /// The Advanced section's view of the game (its live own settings, the anti-cheat rule, a
     /// kept program): another one means the page the window holds is out of date.
     advanced: Option<flow::AdvancedView>,
+    /// The candidates of a game without a matched Topo (the programs, the hint of the last start).
+    own: Option<flow::CandidatesView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1163,37 +1183,57 @@ fn plan(
         emit(refused(vm::not_available(lang)));
         return;
     }
-    match flow::plan(g, app_id, sel) {
-        Err(e) => emit(refused(vm::game_refusal(&e, lang))),
-        Ok(Lookup::Read {
-            found: Found::One(picked),
-            ..
-        }) => match picked.planned {
-            Err(e) => emit(refused(vm::plan_refusal(&e, lang))),
-            Ok(planned) => {
-                // A plan with firewall rules needs the helper now, and its preview names the
-                // prompt Windows will show (ADR 0023 §10).
-                let prompt = match helper_prompt(g, planned.preview()) {
-                    Ok(p) => p,
-                    Err(r) => {
-                        emit(refused(vm::refusal(&r, lang)));
-                        return;
-                    }
-                };
-                let env = g.env();
-                let launch = flow::launch_view(env.sys, env.install, planned.preview());
-                let vm = vm::preview_vm(&planned, launch.as_ref(), prompt.as_ref(), lang);
-                session.pending.plan = Some((app_id, planned, prompt));
-                emit(Event::Preview {
-                    app_id,
-                    vm: Box::new(vm),
-                });
+    // A game without a matched Topo: its own settings are planned with `flow::plan_own`.
+    let planned = if page.advanced.own.is_some() {
+        let Some(m) = manual else {
+            emit(Event::PreviewNone { app_id });
+            return;
+        };
+        match flow::plan_own(g, app_id, m) {
+            Err(e) => Err(vm::game_refusal(&e, lang)),
+            Ok(flow::OwnLookup::Own(o)) => o.planned.map_err(|e| vm::plan_refusal(&e, lang)),
+            // A Topo matches now (or several): the page is the answer.
+            Ok(_) => {
+                emit(Event::Result(vm::stale(lang)));
+                emit(Event::Game(page));
+                return;
             }
-        },
-        // The game reads differently now (another build, no Topo): the page is the answer.
-        Ok(_) => {
-            emit(Event::Result(vm::stale(lang)));
-            emit(Event::Game(page));
+        }
+    } else {
+        match flow::plan(g, app_id, sel) {
+            Err(e) => Err(vm::game_refusal(&e, lang)),
+            Ok(Lookup::Read {
+                found: Found::One(picked),
+                ..
+            }) => picked.planned.map_err(|e| vm::plan_refusal(&e, lang)),
+            // The game reads differently now (another build, no Topo): the page is the answer.
+            Ok(_) => {
+                emit(Event::Result(vm::stale(lang)));
+                emit(Event::Game(page));
+                return;
+            }
+        }
+    };
+    match planned {
+        Err(r) => emit(refused(r)),
+        Ok(planned) => {
+            // A plan with firewall rules needs the helper now, and its preview names the
+            // prompt Windows will show (ADR 0023 §10).
+            let prompt = match helper_prompt(g, planned.preview()) {
+                Ok(p) => p,
+                Err(r) => {
+                    emit(refused(vm::refusal(&r, lang)));
+                    return;
+                }
+            };
+            let env = g.env();
+            let launch = flow::launch_view(env.sys, env.install, planned.preview());
+            let vm = vm::preview_vm(&planned, launch.as_ref(), prompt.as_ref(), lang);
+            session.pending.plan = Some((app_id, planned, prompt));
+            emit(Event::Preview {
+                app_id,
+                vm: Box::new(vm),
+            });
         }
     }
 }

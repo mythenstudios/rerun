@@ -6,6 +6,7 @@ mod advanced;
 mod clear;
 mod history;
 mod options;
+mod own;
 mod problems;
 mod rebind;
 mod store;

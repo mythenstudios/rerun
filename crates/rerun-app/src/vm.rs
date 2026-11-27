@@ -733,7 +733,11 @@ fn base(app_id: u32, title: Shown<'static>, hero: HeroVm, lang: Lang) -> GameVm 
         problems: Vec::new(),
         fixes: Vec::new(),
         options: Box::default(),
-        advanced: Box::new(AdvancedVm { view: None, lang }),
+        advanced: Box::new(AdvancedVm {
+            view: None,
+            own: None,
+            lang,
+        }),
         applied: Vec::new(),
         aside: Vec::new(),
         topo: None,
@@ -1044,6 +1048,7 @@ fn matched(
     ));
     g.advanced = Box::new(AdvancedVm {
         view: Some(m.advanced.clone()),
+        own: None,
         lang,
     });
     g.topo = Some(topo.id.to_string());

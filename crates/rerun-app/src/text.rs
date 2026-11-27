@@ -2026,6 +2026,33 @@ pub enum Msg {
         /// A value.
         n: u32,
     },
+    /// A game without a Topo: what the section is.
+    AdvOwnIntro,
+    /// A game without a Topo: the label of the main program's choices.
+    AdvOwnMain,
+    /// A game without a Topo: what the main program is for.
+    AdvOwnMainDesc,
+    /// A game without a Topo: why the program Steam starts is asked.
+    AdvOwnStartDesc,
+    /// A game without a Topo: the label before the program Steam started instead.
+    AdvOwnSteamStarts,
+    /// A game without a Topo: the label before a program of that name that is no candidate.
+    AdvOwnSteamOther,
+    /// A game without a Topo: the button that takes the program Steam started as the start.
+    AdvOwnTake,
+    /// A game without a Topo: the honest limit.
+    AdvOwnLimit,
+    /// A game without a Topo: no program Rerun may name.
+    AdvOwnNoExe,
+    /// A problem of the form: the main program is missing.
+    AdvNeedsMain,
+    /// A note: the choices of programs are cut at a number.
+    AdvOwnMore {
+        /// A value.
+        shown: u32,
+        /// A value.
+        n: u32,
+    },
 }
 
 /// The text of `m` in `lang`.
@@ -3163,6 +3190,17 @@ fn en(m: Msg) -> Cow<'static, str> {
         AdvSumFlags { n } => {
             return if n == 1 { "1 compatibility flag".into() } else { format!("{n} compatibility flags").into() };
         }
+        AdvOwnIntro => "No Topo matches this game, so Rerun does not know its programs. Choose the main program and the program Steam starts, then set your own settings. Nobody checked them. They go through the same preview as the fixes, and undoing the change takes them back.",
+        AdvOwnMain => "Main program",
+        AdvOwnMainDesc => "The program that identifies this game. Compatibility flags go on it.",
+        AdvOwnStartDesc => "The program Steam starts for this game. Rerun cannot tell which one it is: choose it yourself.",
+        AdvOwnSteamStarts => "Steam starts",
+        AdvOwnSteamOther => "The last start found Steam launching",
+        AdvOwnTake => "Use it as the start program",
+        AdvOwnLimit => "Rerun cannot tell which program Steam starts.",
+        AdvOwnNoExe => "Rerun found no program in this game's folder that it can name, so it offers no own settings here.",
+        AdvNeedsMain => "Choose the main program to set your own settings.",
+        AdvOwnMore { shown, n } => return format!("Showing the first {shown} of {n} programs.").into(),
         TidyLine { n } => {
             return if n == 1 {
                 "1 older history entry removed".into()
@@ -4284,6 +4322,17 @@ fn de(m: Msg) -> Cow<'static, str> {
         AdvSumFlags { n } => {
             return if n == 1 { "1 Kompatibilitätsflag".into() } else { format!("{n} Kompatibilitätsflags").into() };
         }
+        AdvOwnIntro => "Kein Topo passt zu diesem Spiel, darum kennt Rerun seine Programme nicht. Wähle das Hauptprogramm und das Programm, das Steam startet, und lege dann deine eigenen Einstellungen fest. Niemand hat sie geprüft. Diese Einstellungen laufen durch dieselbe Vorschau wie die Fixes, und das Rückgängigmachen der Änderung nimmt sie zurück.",
+        AdvOwnMain => "Hauptprogramm",
+        AdvOwnMainDesc => "Das Programm, das dieses Spiel kennzeichnet. Die Kompatibilitätsflags gehen darauf.",
+        AdvOwnStartDesc => "Das Programm, das Steam für dieses Spiel startet. Rerun kann nicht sagen, welches das ist: wähle es selbst.",
+        AdvOwnSteamStarts => "Steam startet",
+        AdvOwnSteamOther => "Beim letzten Start hat Steam dieses Programm gestartet",
+        AdvOwnTake => "Als Startprogramm übernehmen",
+        AdvOwnLimit => "Rerun kann nicht sagen, welches Programm Steam startet.",
+        AdvOwnNoExe => "Rerun hat im Ordner dieses Spiels kein Programm gefunden, das es nennen kann, darum bietet es hier keine eigenen Einstellungen an.",
+        AdvNeedsMain => "Wähle das Hauptprogramm, um eigene Einstellungen festzulegen.",
+        AdvOwnMore { shown, n } => return format!("Die ersten {shown} von {n} Programmen werden gezeigt.").into(),
         TidyLine { n } => {
             return if n == 1 {
                 "1 älterer Verlaufseintrag entfernt".into()
