@@ -124,6 +124,10 @@ struct State {
     /// (for that rule), and the rule it was last asked about.
     readout: Option<(rerun_core::prim::CpuRuleSpec, vm::ReadoutVm)>,
     readout_asked: Option<rerun_core::prim::CpuRuleSpec>,
+    /// The processor topology as the worker read it (`Event::Topology`): with it the readout is
+    /// worded here at once, without a job (data only; the window never reads the system).
+    topology: Option<Result<rerun_core::hw::CpuTopology, String>>,
+    topology_asked: bool,
 }
 
 /// Wakes the event loop from the worker thread (ADR 0026: `invoke_from_event_loop`).
@@ -266,6 +270,8 @@ where
         licences_loaded: false,
         readout: None,
         readout_asked: None,
+        topology: None,
+        topology_asked: false,
     }));
     callbacks(&ui, &state);
 
@@ -859,6 +865,11 @@ fn poll(ui: &AppWindow, state: &Rc<RefCell<State>>) {
                     ui.set_game(game(&g, &st.selection));
                     ui.set_game_loading(false);
                     st.page = Some(g);
+                    // The topology for the readout, once, ahead of the first plan.
+                    if !st.topology_asked {
+                        st.topology_asked = true;
+                        st.worker.send(Job::Topology);
+                    }
                     // The preview of the selection, live (nothing is changed by looking).
                     plan_selection(ui, &mut st);
                     crate::trace::log(|| format!("ui: game {app_id} shown"));
@@ -883,6 +894,10 @@ fn poll(ui: &AppWindow, state: &Rc<RefCell<State>>) {
                 }
             }
             Event::Readout { rule, vm } => advanced::answered(ui, &mut st, rule, *vm),
+            Event::Topology(t) => {
+                st.topology = Some(*t);
+                advanced::refresh(ui, &mut st);
+            }
             Event::PreviewNone { app_id } => {
                 if st.game == Some(app_id) {
                     st.preview_hash = None;

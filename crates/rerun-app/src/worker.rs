@@ -136,6 +136,9 @@ pub enum Job {
         /// The bitness of the program it is for.
         bitness: Bitness,
     },
+    /// The processor topology the readout is worded from (reads it once per session, nothing
+    /// else): the window asks once, when the first game page arrives.
+    Topology,
     /// The window rendered the preview with this plan hash: only now may it be applied
     /// (`flow::shown`, ADR 0027 rule 5).
     PreviewShown {
@@ -261,6 +264,7 @@ impl Job {
             Self::Orphans => "orphans".to_owned(),
             Self::Plan { app_id, .. } => format!("plan {app_id}"),
             Self::Readout { .. } => "readout".to_owned(),
+            Self::Topology => "topology".to_owned(),
             Self::PreviewShown { .. } => "preview shown".to_owned(),
             Self::Apply { .. } => "apply".to_owned(),
             Self::RevertPreview { .. } => "undo preview".to_owned(),
@@ -349,6 +353,10 @@ pub enum Event {
         /// The preview.
         vm: Box<PreviewVm>,
     },
+    /// The processor topology ([`Job::Topology`]): the window words the Advanced section's
+    /// readout from it at once, with the core's pure `flow::rule_view`, instead of queueing a
+    /// [`Job::Readout`] behind a running plan.
+    Topology(Box<Result<CpuTopology, String>>),
     /// What a rule selects on this PC, in words ([`Job::Readout`]).
     Readout {
         /// The rule it answers for.
@@ -720,6 +728,13 @@ pub fn run(env: Env<'_>, job: &Job, lang: Lang, emit: &mut dyn FnMut(Event)) {
     let _ = run_in(env, job, lang, &mut session, &mut || None, emit);
 }
 
+/// The processor topology of the session, read once (and again after a rescan).
+fn topology<'s>(g: &Guarded<'_>, session: &'s mut Session) -> &'s Result<CpuTopology, String> {
+    session
+        .topology
+        .get_or_insert_with(|| flow::cpu_topology(g))
+}
+
 /// The window's jobs in the order it sent them, with the ones already taken off the channel to
 /// look ahead. A preview that a newer one replaces is skipped: every change of the selection asks
 /// for one, and a plan reads the game folder (for a game without a Topo, its executables twice),
@@ -771,12 +786,17 @@ impl Queue {
 }
 
 /// Whether `ahead` holds a preview that replaces one before it: a [`Job::Plan`] with only jobs
-/// in between that need no particular preview (a readout; the report that an older preview was
+/// in between that need no particular preview (a readout or the topology for one; the report that an older preview was
 /// drawn, which the newer plan makes moot anyway). Any other job keeps the preview before it.
 fn replaced(ahead: &VecDeque<Job>) -> bool {
     ahead
         .iter()
-        .find(|j| !matches!(j, Job::Readout { .. } | Job::PreviewShown { .. }))
+        .find(|j| {
+            !matches!(
+                j,
+                Job::Readout { .. } | Job::Topology | Job::PreviewShown { .. }
+            )
+        })
         .is_some_and(|j| matches!(j, Job::Plan { .. }))
 }
 
@@ -895,15 +915,13 @@ fn run_job(
             plan(&g, *app_id, &sel, lang, session, emit);
         }
         Job::Readout { rule, bitness } => {
-            let topo = session
-                .topology
-                .get_or_insert_with(|| flow::cpu_topology(&g));
-            let view = flow::rule_view(topo, rule, *bitness);
+            let view = flow::rule_view(topology(&g, session), rule, *bitness);
             emit(Event::Readout {
                 rule: *rule,
                 vm: Box::new(vm::readout(&view, lang)),
             });
         }
+        Job::Topology => emit(Event::Topology(Box::new(topology(&g, session).clone()))),
         Job::PreviewShown { hash } => {
             // The window handed the preview over to be drawn: only now is the plan the
             // user's to apply (rule 5, `flow::shown`).

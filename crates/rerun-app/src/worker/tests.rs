@@ -845,6 +845,7 @@ fn aw8b_a_queued_preview_replaces_the_one_before_it() {
         readout.clone(),
         plan_job(4),
         shown.clone(),
+        Job::Topology,
         plan_job(6),
         readout.clone(),
         Job::Status,
@@ -860,6 +861,7 @@ fn aw8b_a_queued_preview_replaces_the_one_before_it() {
         [
             readout.clone(),
             shown.clone(),
+            Job::Topology,
             plan_job(6),
             readout.clone(),
             Job::Status
@@ -1018,6 +1020,7 @@ fn kinds(ev: &[Event]) -> Vec<&'static str> {
             Event::System(_) => "system",
             Event::Orphans(_) => "orphans",
             Event::Readout { .. } => "readout",
+            Event::Topology(_) => "topology",
             Event::Preview { .. } => "preview",
             Event::PreviewNone { .. } => "preview-none",
             Event::PreviewRefused { .. } => "preview-refused",

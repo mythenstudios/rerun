@@ -168,16 +168,23 @@ fn readout_now(st: &State, page: &GameVm) -> Option<ReadoutVm> {
     }
 }
 
-/// Draws the section for the current selection and asks the worker what the rule selects when the
-/// rule changed. Called after every change of the selection.
+/// Draws the section for the current selection; when the rule changed, words what it selects
+/// here from the topology the worker sent (the core's pure `flow::rule_view`), or asks the worker
+/// while none has come yet. Called after every change of the selection.
 pub(super) fn refresh(ui: &AppWindow, st: &mut State) {
     let Some(page) = st.page.clone() else {
         return;
     };
     match st.selection.readout_rule(&page) {
         Some((rule, bitness)) => {
-            if st.readout.as_ref().map(|(r, _)| *r) != Some(rule) && st.readout_asked != Some(rule)
-            {
+            let fresh = st.readout.as_ref().is_some_and(|(r, _)| *r == rule);
+            if fresh {
+                // Worded already.
+            } else if let Some(topo) = &st.topology {
+                let view = rerun_core::flow::rule_view(topo, &rule, bitness);
+                st.readout = Some((rule, crate::vm::readout(&view, st.lang)));
+                st.readout_asked = None;
+            } else if st.readout_asked != Some(rule) {
                 st.readout_asked = Some(rule);
                 st.worker.send(Job::Readout { rule, bitness });
             }

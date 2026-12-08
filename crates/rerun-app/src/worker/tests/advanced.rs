@@ -403,6 +403,47 @@ fn aa3_the_readout_comes_from_the_core_once_per_pc() {
 }
 
 #[test]
+fn aa3b_the_window_words_the_readout_as_the_worker_does() {
+    for lang in Lang::ALL {
+        let mut rig = launch_rig(lang);
+        let ev = rig.run(Job::Topology);
+        let [Event::Topology(topo)] = ev.as_slice() else {
+            panic!("{ev:?}")
+        };
+        assert!(topo.is_ok(), "{topo:?}");
+        // What the window words from the topology is what the worker answers, for any rule.
+        for rule in [
+            CpuRuleSpec {
+                max_threads: Some(8),
+                single_l3: Some(true),
+                smt: Some(false),
+                ..CpuRuleSpec::default()
+            },
+            CpuRuleSpec {
+                max_threads: Some(3),
+                ..CpuRuleSpec::default()
+            },
+        ] {
+            for bitness in [Bitness::X86, Bitness::X64] {
+                let local = vm::readout(&rerun_core::flow::rule_view(topo, &rule, bitness), lang);
+                let ev = rig.run(Job::Readout { rule, bitness });
+                let [Event::Readout { vm: worker, .. }] = ev.as_slice() else {
+                    panic!("{ev:?}")
+                };
+                assert_eq!(local, **worker);
+            }
+        }
+        // Asked again: the same topology, read once.
+        let again = rig.run(Job::Topology);
+        assert_eq!(again, ev_topology(topo));
+    }
+}
+
+fn ev_topology(topo: &Result<rerun_core::hw::CpuTopology, String>) -> Vec<Event> {
+    vec![Event::Topology(Box::new(topo.clone()))]
+}
+
+#[test]
 fn aa4_the_locks_hold_in_the_worker_too() {
     let mut rig = launch_rig(Lang::En);
     // The page the window holds: a plan for a page the session does not know is refused as stale.
