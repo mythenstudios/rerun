@@ -180,6 +180,210 @@ fn rp_catches_an_unfolded_deny_list_or_a_missing_content_rule() {
     }
 }
 
+/// What a failed pin of the frozen format-1 location rules tells the developer.
+const FROZEN: &str = "the location rules of wire format 1 are frozen (ADR 0018 amendment S1): \
+                      a recorded head of format 1 is read by them, so never edit them; tighten \
+                      LocationRules::CURRENT instead, and a looser rule or another fixed key \
+                      needs a new plan and journal format with its own frozen set";
+
+/// A `GameValue` slot on the wire.
+fn wire(vendor: &str, product: &str, rest: &[&str], name: &str) -> Result<RegSlot, String> {
+    let j = serde_json::json!({"game_value": {
+        "vendor": vendor, "product": product, "rest": rest, "name": name
+    }});
+    serde_json::from_value::<RegSlot>(j).map_err(|e| e.to_string())
+}
+
+/// S1-P (the location half): the rules a slot is read from the wire by, pinned as data and as
+/// decisions through the wire (the form shared with the current rules included).
+#[test]
+fn s1_p_the_location_rules_of_format_1_are_frozen() {
+    assert_eq!(
+        crate::plan::FORMAT,
+        1,
+        "{FROZEN}: the wire reads only format 1"
+    );
+    assert_eq!(
+        LocationRules::FORMAT_1,
+        LocationRules {
+            vendor_deny: &[
+                "Microsoft",
+                "Classes",
+                "Policies",
+                "Wow6432Node",
+                "Clients",
+                "RegisteredApplications",
+                "AppDataLow",
+                "Valve",
+                "Rerun",
+                "Mythen Studios",
+                "Khronos",
+            ],
+            max_segment: 64,
+            max_rest: 4,
+            max_name: 128,
+            not_in_name: &['\\', '/', ':', '%'],
+        },
+        "{FROZEN}"
+    );
+    // The fixed keys and anchors of the slots are defined by the format.
+    assert_eq!(
+        (
+            LAYERS,
+            LAYERS_ANCHOR,
+            GPU_PREFERENCES,
+            GPU_PREFERENCES_ANCHOR,
+            GAME_ANCHOR
+        ),
+        (
+            r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers",
+            4,
+            r"Software\Microsoft\DirectX\UserGpuPreferences",
+            2,
+            1
+        ),
+        "{FROZEN}"
+    );
+    // Decisions through the wire, read with the frozen rules (also while a tightened current
+    // set is in force, R-L9).
+    let a64 = "a".repeat(64);
+    let n128 = "n".repeat(128);
+    let ok: [(&str, &str, Vec<&str>, &str); 6] = [
+        ("Ubisoft", "Assassin's Creed", vec![], "Lang"),
+        (&a64, &a64, vec![a64.as_str(), "b", "c", "d"], ""),
+        ("V", "P", vec![], &n128),
+        ("Vendor ~!#", "P", vec!["a b"], "x=y; (1)"),
+        ("Microsoft2", "P", vec![], "x"),
+        ("Mythen", "Studios", vec![], "x"),
+    ];
+    let checked = |knob: Option<LocationRules>| {
+        KNOB_LOCATION.with(|c| c.set(knob));
+        for (v, p, r, n) in &ok {
+            assert!(
+                wire(v, p, r, n).is_ok(),
+                "{FROZEN}: {v}\\{p}\\{r:?} @ {n:?}"
+            );
+        }
+        let a65 = "a".repeat(65);
+        let n129 = "n".repeat(129);
+        let mut bad: Vec<(&str, &str, Vec<&str>, &str)> = vec![
+            ("", "P", vec![], "x"),
+            (&a65, "P", vec![], "x"),
+            ("V", "P", vec!["a", "b", "c", "d", "e"], "x"),
+            ("V", "P", vec![], &n129),
+            ("V", r"P\Q", vec![], "x"),
+            (" V", "P", vec![], "x"),
+            ("V ", "P", vec![], "x"),
+            ("V\u{e4}", "P", vec![], "x"),
+            ("V", "P", vec!["a\tb"], "x"),
+            ("V", "P", vec![], "a/b"),
+            ("V", "P", vec![], "a:b"),
+            ("V", "P", vec![], "%TEMP%"),
+            ("V", "P", vec![], r"a\b"),
+            ("V", "P", vec![], " a"),
+        ];
+        let folded: Vec<String> = FORMAT_1_VENDOR_DENY
+            .iter()
+            .flat_map(|d| [d.to_string(), d.to_lowercase(), d.to_uppercase()])
+            .collect();
+        for d in &folded {
+            bad.push((d.as_str(), "P", vec![], "x"));
+        }
+        for (v, p, r, n) in &bad {
+            assert!(
+                wire(v, p, r, n).is_err(),
+                "{FROZEN}: {v}\\{p}\\{r:?} @ {n:?}"
+            );
+        }
+        KNOB_LOCATION.with(|c| c.set(None));
+    };
+    checked(None);
+    // The tightest current set the fields can express changes no decision of the wire.
+    checked(Some(LocationRules {
+        vendor_deny: &["Ubisoft", "V", "Vendor ~!#", "Microsoft2", "Mythen", "a"],
+        max_segment: 1,
+        max_rest: 0,
+        max_name: 0,
+        not_in_name: &['\\', '/', ':', '%', 'L', 'n', 'x'],
+    }));
+}
+
+/// S1-N: the current location rules are never looser than the frozen ones (a looser rule
+/// needs a new format); the predicate catches each way of being looser (control) and accepts
+/// a stricter set and another spelling of a denied vendor.
+#[test]
+fn s1_n_the_current_location_rules_are_no_looser_than_format_1() {
+    let f1 = LocationRules::FORMAT_1;
+    assert!(
+        LocationRules::CURRENT.no_looser_than(&f1),
+        "{FROZEN}: CURRENT is looser"
+    );
+    let looser = [
+        LocationRules {
+            vendor_deny: &FORMAT_1_VENDOR_DENY[1..],
+            ..f1
+        },
+        LocationRules {
+            max_segment: 65,
+            ..f1
+        },
+        LocationRules { max_rest: 5, ..f1 },
+        LocationRules {
+            max_name: 129,
+            ..f1
+        },
+        LocationRules {
+            not_in_name: &['\\', '/', ':'],
+            ..f1
+        },
+    ];
+    for l in looser {
+        assert!(!l.no_looser_than(&f1), "{l:?}");
+    }
+    let stricter = LocationRules {
+        vendor_deny: &[
+            "microsoft",
+            "CLASSES",
+            "Policies",
+            "Wow6432Node",
+            "Clients",
+            "RegisteredApplications",
+            "AppDataLow",
+            "Valve",
+            "Rerun",
+            "Mythen Studios",
+            "Khronos",
+            "Acme",
+        ],
+        max_segment: 32,
+        max_rest: 2,
+        max_name: 64,
+        not_in_name: &['\\', '/', ':', '%', '*'],
+    };
+    assert!(stricter.no_looser_than(&f1));
+}
+
+/// A tightened current set refuses through the constructors and [`RegSlot::meets`], while the
+/// wire still reads the slot (the two sets are independent).
+#[test]
+fn s1_c_the_current_rules_refuse_what_the_wire_still_reads() {
+    let tight = LocationRules {
+        max_rest: 0,
+        ..LocationRules::FORMAT_1
+    };
+    let slot = wire("V", "P", &["Sub"], "x").unwrap();
+    KNOB_LOCATION.with(|c| c.set(Some(tight)));
+    let wired = wire("V", "P", &["Sub"], "x");
+    let made = GameKey::new(seg("V"), seg("P"), vec![seg("Sub")]);
+    let current = slot.meets(&current_location());
+    let frozen = slot.meets(&LocationRules::FORMAT_1);
+    KNOB_LOCATION.with(|c| c.set(None));
+    assert_eq!(wired.as_ref(), Ok(&slot));
+    assert!(is_denied(made));
+    assert!(is_denied(current));
+    assert_eq!(frozen, Ok(()));
+}
+
 #[test]
 fn compat_layers_name_the_executable_in_its_root() {
     let roots = [

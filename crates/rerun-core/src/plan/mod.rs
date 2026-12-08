@@ -18,7 +18,8 @@
 //! stays unstable until the first release, ADR 0019 amendment E1).
 //!
 //! Registry ops (ADR 0020 amendment P2-10b), checked on encode and decode alike (the journal
-//! head is untrusted): every slot passes `RegPolicy::check` with the plan's roots, every new
+//! head is untrusted): every slot passes `RegPolicy::check` with the plan's roots and the
+//! location rules (below), every new
 //! value `RegPolicy::check_new` (a `CompatLayers` value is never set: only a `TokenList` names
 //! that slot's value, P2-11); every
 //! registry op comes after every file op (a revert that halts at a file op has then reverted
@@ -31,10 +32,15 @@
 //! Two rule sets (P2-11, user decision E4; the rule half of ADR 0018 open point S1): planning,
 //! [`Plan::encode`] and the apply decode with [`Rules::Current`], every rule in force now;
 //! the revert, `verify` and the stacking check decode a recorded head with
-//! [`Rules::Recorded`]: the same location and form rules, without the rules for new values
+//! [`Rules::Recorded`]: the form rules, without the rules for new values
 //! (`RegPolicy::check_new`), so a rule tightened by a later version never makes an applied
 //! transaction unrevertable. A revert only writes back old values from the journal; it never
-//! writes a new value.
+//! writes a new value. The location rules of a registry slot (deny list, segment and name
+//! rules; ADR 0018 amendment S1, the location half) are frozen per wire format: a slot is read
+//! from the wire with `LocationRules::FORMAT_1`, both rule sets hold them, and
+//! [`Rules::Current`] alone adds the rules in force now (`LocationRules::CURRENT`, never looser
+//! than the frozen ones), so a later tightening refuses a new apply of an old plan, never the
+//! revert of an applied one.
 //!
 //! `TokenList` (P2-11, ADR 0020 amendment P2-11): only on a `CompatLayers` slot; the old value
 //! missing or a `REG_SZ` in the strict grammar of `policy::registry::layers` (at most 1 KiB, so
@@ -132,7 +138,8 @@ use crate::path::{RelPath, RootPath};
 use crate::policy::firewall::{Direction, Program};
 use crate::policy::ini::{self, IniEdit, IniError};
 use crate::policy::registry::{
-    GpuPref, RegPolicy, RegPolicyError, RegSlot, TokenName, gpu_pref, layers,
+    GpuPref, LocationRules, RegPolicy, RegPolicyError, RegSlot, TokenName, current_location,
+    gpu_pref, layers,
 };
 use crate::policy::root::{RootError, RootId, UserBase};
 use crate::sys::SysError;
@@ -780,6 +787,20 @@ pub(crate) fn slot_root(s: &RegSlot) -> Option<RootIx> {
     }
 }
 
+/// The location rules of a registry slot (ADR 0018 amendment S1): both rule sets hold the rules
+/// frozen with format 1 (on decode the wire parse has applied them already; on encode a slot
+/// built with the current rules must meet them too, so a plan never holds a slot its own
+/// format could not read back); [`Rules::Current`] adds the rules in force now, which a
+/// recorded head never meets (a tightened deny list or slot rule does not block a revert).
+fn slot_location(k: usize, slot: &RegSlot, rules: Rules) -> Result<(), PlanError> {
+    let reg = |source| PlanError::Registry { op: k, source };
+    slot.meets(&LocationRules::FORMAT_1).map_err(reg)?;
+    if rules == Rules::Current {
+        slot.meets(&current_location()).map_err(reg)?;
+    }
+    Ok(())
+}
+
 /// A registry slot that names a plan root names a game root (P4-12, both rule sets: the value
 /// name is the canonical path of an executable of a game folder, never one of Rerun's profiles
 /// or of a user data folder).
@@ -1033,8 +1054,9 @@ impl PlanBytes {
 pub(crate) enum Rules {
     /// Planning, encode and apply: every rule in force now.
     Current,
-    /// Revert, `verify` and stacking of a recorded head: location and form, not the rules for
-    /// new values.
+    /// Revert, `verify` and stacking of a recorded head: the form, and the location rules
+    /// frozen with the format (`LocationRules::FORMAT_1`), not the rules for new values or the
+    /// location rules in force now.
     Recorded,
 }
 
@@ -1934,10 +1956,12 @@ fn check(plan: &Plan, len: usize, lim: &Limits, rules: Rules) -> Result<(), Plan
                 seen.push(key);
             }
             Target::Key { slot, segs } => {
+                slot_location(k, slot, rules)?;
                 slot_on_game(plan, k, slot)?;
                 reg.key(plan, k, slot, segs)?;
             }
             Target::Value { slot } => {
+                slot_location(k, slot, rules)?;
                 slot_on_game(plan, k, slot)?;
                 reg.value(plan, k, op, slot, rules)?;
             }

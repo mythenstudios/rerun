@@ -1255,6 +1255,143 @@ fn r_l8_a_tightened_rule_never_blocks_the_revert_of_a_registry_set() {
     assert!(f.is_empty(), "{f:#?}");
 }
 
+/// The tightened current location rules of R-L9 (ADR 0018 amendment S1, the location half),
+/// each refusing the slots of [`SUB`] and none refusing `Vendor\Game` with `Other`: the deny
+/// list with `New`, no segment below `<Product>`, a value name without `B`.
+pub(crate) const L9_TIGHTENED: [(&str, crate::policy::registry::LocationRules); 3] = {
+    use crate::policy::registry::LocationRules as L;
+    [
+        (
+            "deny list",
+            L {
+                vendor_deny: &[
+                    "Microsoft",
+                    "Classes",
+                    "Policies",
+                    "Wow6432Node",
+                    "Clients",
+                    "RegisteredApplications",
+                    "AppDataLow",
+                    "Valve",
+                    "Rerun",
+                    "Mythen Studios",
+                    "Khronos",
+                    "New",
+                ],
+                ..L::FORMAT_1
+            },
+        ),
+        (
+            "slot rule",
+            L {
+                max_rest: 0,
+                ..L::FORMAT_1
+            },
+        ),
+        (
+            "name rule",
+            L {
+                not_in_name: &['\\', '/', ':', '%', 'B'],
+                ..L::FORMAT_1
+            },
+        ),
+    ]
+};
+
+/// R-L9 (ADR 0018 amendment S1, the location half) as a check: a transaction applied under
+/// the current location rules (`CreateKey` of `New`, `New\Prod`, `New\Prod\Sub`, a new
+/// `REG_DWORD` and `REG_SZ` there), then the current rules tightened by `tight` (a test-only
+/// stricter set, `KNOB_LOCATION`): `verify` sees it `After`, a later apply on another value is
+/// not `Blocked` by it, the revert restores `HKCU\Software` and the game folder exactly; the
+/// same plan applied again is refused (the apply decodes with the current rules).
+pub(crate) fn l9_location_check(
+    what: &str,
+    tight: crate::policy::registry::LocationRules,
+) -> Vec<String> {
+    use crate::policy::registry::KNOB_LOCATION;
+    let mut f = Vec::new();
+    let _reset = Reset(|| KNOB_LOCATION.with(|c| c.set(None)));
+    let env = Env::new(finish(reg_base()));
+    let before = snap_all(&env);
+    let h = plan_all(
+        &env,
+        &[step(
+            &format!(r"HKCU\{SUB}"),
+            vec![dword("A", 1), sz("B", "en")],
+        )],
+    );
+    let t = env.applied(&h);
+    if !key_exists(&env.sys, SUB) || value(&env.sys, SUB, "B").is_none() {
+        f.push(format!("RL9 {what}: the apply wrote nothing"));
+    }
+    KNOB_LOCATION.with(|c| c.set(Some(tight)));
+    match env.try_verify(&t) {
+        Ok(v) if v.len() == 5 && v.iter().all(|(_, o)| *o == Observed::After) => {}
+        other => f.push(format!(
+            "RL9 {what}: verify under the tightened rule: {other:?}"
+        )),
+    }
+    let other = plan_all(
+        &env,
+        &[step(
+            &format!(r"HKCU\{VENDOR_GAME}"),
+            vec![dword("Other", 1)],
+        )],
+    );
+    match env.apply(&other) {
+        Ok(Outcome::Applied(t2)) => {
+            if closed(&env.revert(&t2)) != Some(Closing::Reverted) {
+                f.push(format!("RL9 {what}: the other transaction did not revert"));
+            }
+        }
+        r => f.push(format!("RL9 {what}: an apply on another value: {r:?}")),
+    }
+    match env.revert(&t) {
+        Ok(r) if r.closed == Some(Closing::Reverted) => {}
+        r => f.push(format!(
+            "RL9 {what}: revert under the tightened rule: {r:?}"
+        )),
+    }
+    let now = snap_all(&env);
+    if before != now {
+        f.push(format!("RL9 {what}: snapshot: {:#?}", before.diff(&now)));
+    }
+    if !matches!(
+        env.apply(&h),
+        Err(ApplyError::Refused(Refusal::Plan(
+            plan::PlanError::Registry { .. }
+        )))
+    ) {
+        f.push(format!(
+            "RL9 {what}: the same plan applied again under the tightened rule"
+        ));
+    }
+    f
+}
+
+#[test]
+fn r_l9_a_tightened_location_rule_never_blocks_the_revert_of_a_registry_set() {
+    for (what, tight) in L9_TIGHTENED {
+        let f = l9_location_check(what, tight);
+        assert!(f.is_empty(), "{f:#?}");
+    }
+}
+
+/// K-L9: decoding a recorded head with the current location rules (as before amendment S1)
+/// fails R-L9 for every tightened rule: the revert and the stacking check are blocked.
+#[test]
+fn k_l9_recorded_heads_decoded_with_current_location_rules_break_l9() {
+    let _reset = Reset(|| super::knob::current_for_recorded(false));
+    super::knob::current_for_recorded(true);
+    for (what, tight) in L9_TIGHTENED {
+        let f = l9_location_check(what, tight);
+        let has = |p: &str| f.iter().any(|x| x.starts_with(&format!("RL9 {what}: {p}")));
+        assert!(has("revert under the tightened rule"), "{f:#?}");
+        assert!(has("an apply on another value"), "{f:#?}");
+        assert!(has("verify under the tightened rule"), "{f:#?}");
+    }
+}
+
 /// K-L3: decoding a recorded head with the current rules (as before P2-11) fails R-L8.
 #[test]
 fn k_l3_recorded_heads_decoded_with_current_rules_break_l8() {

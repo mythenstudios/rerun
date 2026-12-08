@@ -20,6 +20,10 @@
 //!   `<Vendor>` not on the deny list (folded); value names printable ASCII without `\ / : %`;
 //!   new values `REG_DWORD`, `REG_QWORD` or a `REG_SZ` of printable ASCII (review M1: no best-fit
 //!   or bidi characters) without `\ / : %` (G1: no paths, no variables), at most 1,024 units.
+//!   The location part (deny list, segment and name rules) is a [`LocationRules`]: the set in
+//!   force now for planning and apply, the set frozen with wire format 1 for reading a slot
+//!   from the wire, so a recorded head stays revertable when a later version tightens the
+//!   current set (ADR 0018 amendment S1).
 //! - `GpuPreference` (P4-11): `HKCU\Software\Microsoft\DirectX\UserGpuPreferences`, the value
 //!   name the canonical path of an executable in a plan root, built like a `CompatLayers` name.
 //!   No value is set there either: [`RegWriter::set_pref`] changes only the `GpuPreference`
@@ -87,6 +91,101 @@ pub const MAX_SZ_UTF16: usize = 1_024;
 /// Characters a game value name and its string data may not hold (G1: no path, no variable).
 pub const NOT_IN_TEXT: [char; 4] = ['\\', '/', ':', '%'];
 
+/// The location rules of a `GameValue` slot: which keys and value names it may name (ADR 0018
+/// amendment S1, which closes the location half of open point S1).
+///
+/// Two sets. [`LocationRules::CURRENT`] (the constants above) holds for planning, a Topo,
+/// `Plan::encode` and the apply's decode ([`AsciiSeg::parse`], [`AsciiName::parse`],
+/// [`GameKey::new`], and `plan::check` with the current rules). [`LocationRules::FORMAT_1`] is
+/// frozen with wire format 1: a slot is read from the wire by it (a plan, a journal head), so
+/// a recorded head (revert, `verify`, stacking) meets the rules of its format, never the ones
+/// in force now, and a later tightening of [`LocationRules::CURRENT`] never makes an applied
+/// transaction unrevertable (core rule 2). The current set is never looser than the frozen one
+/// (`plan::check` holds both on encode and on the apply's decode; a test pins it), so a
+/// recorded head of format 1 names only a place Rerun of format 1 could have written; a looser
+/// rule needs a new wire format.
+///
+/// Fixed by the format besides these fields (a change is a format change, not a tightening):
+/// printable ASCII without `\` and without a space at either end, the deny list compared
+/// folded, the fixed keys and anchors of the slots. A tightening these fields cannot express
+/// gets a field of its own, whose value in [`LocationRules::FORMAT_1`] allows what format 1
+/// allowed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocationRules {
+    /// `<Vendor>` names a game key may not use (compared folded).
+    pub vendor_deny: &'static [&'static str],
+    /// Longest key segment.
+    pub max_segment: usize,
+    /// Most segments of a game key below `<Product>`.
+    pub max_rest: usize,
+    /// Longest value name.
+    pub max_name: usize,
+    /// Characters a value name may not hold (G1).
+    pub not_in_name: &'static [char],
+}
+
+/// The vendor deny list of wire format 1, frozen (never edited: [`VENDOR_DENY`] is the one a
+/// tightening changes).
+const FORMAT_1_VENDOR_DENY: [&str; 11] = [
+    "Microsoft",
+    "Classes",
+    "Policies",
+    "Wow6432Node",
+    "Clients",
+    "RegisteredApplications",
+    "AppDataLow",
+    "Valve",
+    "Rerun",
+    "Mythen Studios",
+    "Khronos",
+];
+
+impl LocationRules {
+    /// The rules in force now (planning, a Topo, encode, the apply's decode).
+    pub const CURRENT: Self = Self {
+        vendor_deny: &VENDOR_DENY,
+        max_segment: MAX_SEGMENT,
+        max_rest: MAX_REST,
+        max_name: MAX_NAME,
+        not_in_name: &NOT_IN_TEXT,
+    };
+
+    /// The rules of wire format 1, frozen: never edited. A slot on the wire is read by them.
+    pub const FORMAT_1: Self = Self {
+        vendor_deny: &FORMAT_1_VENDOR_DENY,
+        max_segment: 64,
+        max_rest: 4,
+        max_name: 128,
+        not_in_name: &['\\', '/', ':', '%'],
+    };
+
+    /// Everything `self` allows, `frozen` allows too: `self` denies every vendor `frozen`
+    /// denies (folded), its limits are no higher, and it forbids every character `frozen`
+    /// forbids in a value name.
+    pub fn no_looser_than(&self, frozen: &Self) -> bool {
+        frozen
+            .vendor_deny
+            .iter()
+            .all(|d| self.vendor_deny.iter().any(|c| fold(c) == fold(d)))
+            && self.max_segment <= frozen.max_segment
+            && self.max_rest <= frozen.max_rest
+            && self.max_name <= frozen.max_name
+            && frozen
+                .not_in_name
+                .iter()
+                .all(|c| self.not_in_name.contains(c))
+    }
+}
+
+/// [`LocationRules::CURRENT`], or the tightened set of R-L9 (tests).
+pub(crate) fn current_location() -> LocationRules {
+    #[cfg(test)]
+    if let Some(r) = KNOB_LOCATION.with(std::cell::Cell::get) {
+        return r;
+    }
+    LocationRules::CURRENT
+}
+
 /// Why `policy::registry` refuses.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -118,6 +217,8 @@ thread_local! {
     pub(crate) static KNOB_NO_CONTENT_RULE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// R-L8: a tightened rule for new values (a shorter `REG_SZ` limit than [`MAX_SZ_UTF16`]).
     pub(crate) static KNOB_MAX_SZ: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// R-L9: a tightened current location rule set (a longer deny list, fewer segments).
+    pub(crate) static KNOB_LOCATION: std::cell::Cell<Option<LocationRules>> = const { std::cell::Cell::new(None) };
 }
 
 /// [`MAX_SZ_UTF16`], or the tightened limit of R-L8 (tests).
@@ -136,13 +237,14 @@ fn unfolded_deny() -> bool {
     false
 }
 
-/// `s` holds one of [`NOT_IN_TEXT`] (G1).
-fn path_like(s: &str) -> bool {
+/// `s` holds one of `chars` (G1: [`NOT_IN_TEXT`] for new string data, the rule set's
+/// `not_in_name` for a value name).
+fn path_like(s: &str, chars: &[char]) -> bool {
     #[cfg(test)]
     if KNOB_NO_CONTENT_RULE.with(std::cell::Cell::get) {
         return false;
     }
-    s.contains(NOT_IN_TEXT)
+    s.contains(chars)
 }
 
 fn denied(what: impl fmt::Display, why: &'static str) -> RegPolicyError {
@@ -170,12 +272,17 @@ fn ascii_rule(s: &str) -> Option<&'static str> {
 pub struct AsciiSeg(String);
 
 impl AsciiSeg {
-    /// Checks a segment.
+    /// Checks a segment with the current rules.
     pub fn parse(s: &str) -> Result<Self, RegPolicyError> {
-        if s.is_empty() || s.len() > MAX_SEGMENT {
+        Self::parse_with(s, &current_location())
+    }
+
+    /// Checks a segment with `r`.
+    pub(crate) fn parse_with(s: &str, r: &LocationRules) -> Result<Self, RegPolicyError> {
+        if s.is_empty() || s.len() > r.max_segment {
             return Err(denied(
-                format!("{s:?}"),
-                "a key segment has 1 to 64 characters",
+                format!("{s:?} (1 to {} characters)", r.max_segment),
+                "a key segment is empty or too long",
             ));
         }
         match ascii_rule(s) {
@@ -196,18 +303,23 @@ impl AsciiSeg {
 pub struct AsciiName(String);
 
 impl AsciiName {
-    /// Checks a value name.
+    /// Checks a value name with the current rules.
     pub fn parse(s: &str) -> Result<Self, RegPolicyError> {
-        if s.len() > MAX_NAME {
+        Self::parse_with(s, &current_location())
+    }
+
+    /// Checks a value name with `r`.
+    pub(crate) fn parse_with(s: &str, r: &LocationRules) -> Result<Self, RegPolicyError> {
+        if s.len() > r.max_name {
             return Err(denied(
-                format!("{s:?}"),
-                "a value name has at most 128 characters",
+                format!("{s:?} (at most {} characters)", r.max_name),
+                "a value name is too long",
             ));
         }
         if let Some(why) = ascii_rule(s) {
             return Err(denied(format!("{s:?}"), why));
         }
-        if path_like(s) {
+        if path_like(s, r.not_in_name) {
             return Err(denied(
                 format!("{s:?}"),
                 "no path or variable characters (\\ / : %)",
@@ -231,26 +343,36 @@ pub struct GameKey {
 }
 
 impl GameKey {
-    /// Checks a game key: `<Vendor>` not on [`VENDOR_DENY`] (folded), at most [`MAX_REST`]
-    /// segments below `<Product>`.
+    /// Checks a game key with the current rules: `<Vendor>` not on [`VENDOR_DENY`] (folded),
+    /// at most [`MAX_REST`] segments below `<Product>`.
     pub fn new(
         vendor: AsciiSeg,
         product: AsciiSeg,
         rest: Vec<AsciiSeg>,
     ) -> Result<Self, RegPolicyError> {
+        Self::new_with(vendor, product, rest, &current_location())
+    }
+
+    /// Checks a game key with `r` (its segments checked by the caller).
+    pub(crate) fn new_with(
+        vendor: AsciiSeg,
+        product: AsciiSeg,
+        rest: Vec<AsciiSeg>,
+        r: &LocationRules,
+    ) -> Result<Self, RegPolicyError> {
         let hit = if unfolded_deny() {
-            VENDOR_DENY.contains(&vendor.as_str())
+            r.vendor_deny.contains(&vendor.as_str())
         } else {
             let v = fold(vendor.as_str());
-            VENDOR_DENY.iter().any(|d| fold(d) == v)
+            r.vendor_deny.iter().any(|d| fold(d) == v)
         };
         if hit {
             return Err(denied(vendor.as_str(), "this vendor key is not writable"));
         }
-        if rest.len() > MAX_REST {
+        if rest.len() > r.max_rest {
             return Err(denied(
-                product.as_str(),
-                "at most 4 segments below <Vendor>\\<Product>",
+                format!("{} (at most {} segments)", product.as_str(), r.max_rest),
+                "too many segments below <Vendor>\\<Product>",
             ));
         }
         Ok(Self {
@@ -280,8 +402,12 @@ impl GameKey {
 /// On the wire (a plan's `head.json`, ADR 0020 amendment P2-10b) a slot is externally tagged
 /// in `snake_case`: `{"game_value":{"vendor":…,"product":…,"rest":[…],"name":…}}`,
 /// `{"compat_layers":{"root":0,"exe":"…"}}`, `{"gpu_preference":{…}}`. Deserialising goes
-/// through [`AsciiSeg::parse`], [`AsciiName::parse`], [`GameKey::new`] and `RelPath::parse`
-/// (amendment P2-9): a manipulated journal cannot name a key the rules refuse.
+/// through the checks of [`AsciiSeg`], [`AsciiName`], [`GameKey`] and `RelPath::parse`
+/// (amendment P2-9) with the location rules frozen with the wire format
+/// ([`LocationRules::FORMAT_1`], amendment S1): a manipulated journal cannot name a key the
+/// rules of its format refuse, and a rule tightened since does not make a recorded slot
+/// unreadable. The rules in force now are [`RegSlot::meets`] with
+/// [`LocationRules::CURRENT`] (`plan::check`, current rules only).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "SlotWire", into = "SlotWire")]
 pub enum RegSlot {
@@ -341,23 +467,54 @@ impl TryFrom<SlotWire> for RegSlot {
                 product,
                 rest,
                 name,
-            } => {
-                if rest.len() > MAX_REST {
-                    return Err(denied(
-                        product,
-                        "at most 4 segments below <Vendor>\\<Product>",
-                    ));
-                }
-                let rest = rest
-                    .iter()
-                    .map(|s| AsciiSeg::parse(s))
-                    .collect::<Result<Vec<_>, _>>()?;
-                Self::GameValue {
-                    key: GameKey::new(AsciiSeg::parse(&vendor)?, AsciiSeg::parse(&product)?, rest)?,
-                    name: AsciiName::parse(&name)?,
-                }
-            }
+            } => game_value(&vendor, &product, &rest, &name, &LocationRules::FORMAT_1)?,
         })
+    }
+}
+
+/// A `GameValue` slot from its strings, checked with `r` (the rest's count first, so a long
+/// list is refused before its segments are parsed).
+fn game_value(
+    vendor: &str,
+    product: &str,
+    rest: &[String],
+    name: &str,
+    r: &LocationRules,
+) -> Result<RegSlot, RegPolicyError> {
+    if rest.len() > r.max_rest {
+        return Err(denied(
+            format!("{product} (at most {} segments)", r.max_rest),
+            "too many segments below <Vendor>\\<Product>",
+        ));
+    }
+    let rest = rest
+        .iter()
+        .map(|s| AsciiSeg::parse_with(s, r))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(RegSlot::GameValue {
+        key: GameKey::new_with(
+            AsciiSeg::parse_with(vendor, r)?,
+            AsciiSeg::parse_with(product, r)?,
+            rest,
+            r,
+        )?,
+        name: AsciiName::parse_with(name, r)?,
+    })
+}
+
+impl RegSlot {
+    /// The slot meets the location rules `r` (amendment S1): a `GameValue` is checked again
+    /// with them (`plan::check` holds [`LocationRules::FORMAT_1`] on encode and
+    /// [`LocationRules::CURRENT`] with the current rules); the other slots name fixed keys,
+    /// defined by the format.
+    pub(crate) fn meets(&self, r: &LocationRules) -> Result<(), RegPolicyError> {
+        match self {
+            Self::CompatLayers { .. } | Self::GpuPreference { .. } => Ok(()),
+            Self::GameValue { key, name } => {
+                let rest: Vec<String> = key.rest.iter().map(|s| s.0.clone()).collect();
+                game_value(&key.vendor.0, &key.product.0, &rest, &name.0, r).map(|_| ())
+            }
+        }
     }
 }
 
@@ -543,7 +700,7 @@ impl RegPolicy {
                         // into `: \ /` for an ANSI reader, bidi and format characters pass
                         // `is_control`: printable ASCII only, like the value names.
                         Err(denied(what(), "a REG_SZ holds printable ASCII only"))
-                    } else if path_like(s) {
+                    } else if path_like(s, &NOT_IN_TEXT) {
                         Err(denied(
                             what(),
                             "no path or variable characters (\\ / : %) in a REG_SZ",

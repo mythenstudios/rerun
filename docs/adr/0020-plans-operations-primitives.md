@@ -211,7 +211,7 @@ D4 runs on the open roots (targets and `main_exe`; a missing `main_exe` is fine 
 - N2: a `CompatLayers` slot is refused in `check` until P2-11. **Done (P2-10b, `plan::allowed`, test P7).**
 - P-tests: a registry plan with `roots: []` and one without `main_exe` refused, also on decode. **Done (P2-10b, test P7).**
 - `records_fit` compares `Before::Inline`/`Bin` exactly with the planned old value of a `SetValue`. **Done (P2-10b, `exec::reg::records_fit`, test R-T5).**
-- **Open (from the P2-10b reviews, before A6):** S1, a tightened registry rule makes the head of an applied transaction undecodable (`Blocked`, unrevertable); recommended: decode heads for revert and stacking with a rule set frozen per format version, or without `check_new` (ADR 0018, open point P2-10b).
+- **Open (from the P2-10b reviews, before A6):** S1, a tightened registry rule makes the head of an applied transaction undecodable (`Blocked`, unrevertable); recommended: decode heads for revert and stacking with a rule set frozen per format version, or without `check_new` (ADR 0018, open point P2-10b). **Done** (variant b): without the rules for new values (ADR 0018 amendment P2-11, E4) and with the location rules frozen per format (ADR 0018 amendment S1, 2026-12-08; tests R-L8, R-L9 and their controls K-L3, K-L9).
 
 ## Amendment (P2-10b, 2026-11-06; plan `P2-10` with the user decisions E1 to E3 and the senior-dev conditions)
 
@@ -261,7 +261,7 @@ pub(crate) enum Object { File { .. }, Key { key: RegKey, created: bool }, Value 
 ## Amendment (P2-11, 2026-11-07; plan `P2-11` with the user decisions E1 to E8 and the senior-dev conditions)
 
 ### Rule sets of `decode` (user decision E4)
-`plan::decode` takes a rule set: `Rules::Current` (planning, `encode`, apply) or `Rules::Recorded` (revert, `verify`, stacking: every location and form rule, no rule for new values). A rule tightened after an apply refuses only a new apply of the old plan (ADR 0018 amendment P2-11).
+`plan::decode` takes a rule set: `Rules::Current` (planning, `encode`, apply) or `Rules::Recorded` (revert, `verify`, stacking: every form rule, the registry location rules frozen with the wire format, no rule for new values). A rule tightened after an apply refuses only a new apply of the old plan (ADR 0018 amendments P2-11 and S1: `Rules::Current` adds the location rules in force now, `LocationRules::CURRENT`, never looser than the frozen `LocationRules::FORMAT_1` a slot is read from the wire with).
 
 ### `TokenList` in format 1 (user decisions E1 a, E4 with M1 and S6, E7)
 ```rust
