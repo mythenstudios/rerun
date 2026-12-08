@@ -20,6 +20,8 @@ pub const RYZEN_5950X_BRAND: [u8; 48] = *b"AMD Ryzen 9 5950X 16-Core Processor  
 #[derive(Debug, Clone)]
 pub struct FakeTopology {
     topology: Option<CpuTopology>,
+    /// Without a topology: the error `read` returns (`None`: "none configured").
+    fail: Option<(SysErrorKind, String)>,
     brand: Result<Option<[u8; 48]>, SysErrorKind>,
 }
 
@@ -27,6 +29,7 @@ impl Default for FakeTopology {
     fn default() -> Self {
         Self {
             topology: None,
+            fail: None,
             brand: Ok(None),
         }
     }
@@ -62,6 +65,15 @@ impl FakeTopology {
         self.brand = Err(kind);
     }
 
+    /// No topology: [`Topology::read`] fails with `kind` and `target` (raw, as a system error
+    /// carries it; a test of the escaping may put control characters in it).
+    pub fn failing(kind: SysErrorKind, target: &str) -> Self {
+        Self {
+            fail: Some((kind, target.to_owned())),
+            ..Self::default()
+        }
+    }
+
     /// `self` with the brand of `other` (a new topology fixture keeps the configured brand).
     pub(super) fn with_brand_of(mut self, other: &Self) -> Self {
         self.brand = other.brand;
@@ -71,11 +83,12 @@ impl FakeTopology {
 
 impl Topology for FakeTopology {
     fn read(&self) -> SysResult<CpuTopology> {
-        self.topology.clone().ok_or_else(|| {
-            SysError::new(
+        self.topology.clone().ok_or_else(|| match &self.fail {
+            Some((kind, target)) => SysError::new(*kind, target.as_str()),
+            None => SysError::new(
                 SysErrorKind::Unsupported,
                 "fake topology: none configured (FakeSystemBuilder::topology)",
-            )
+            ),
         })
     }
 

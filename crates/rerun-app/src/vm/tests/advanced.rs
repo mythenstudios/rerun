@@ -12,6 +12,8 @@
 //!   what becomes forbidden is dropped from the form.
 //! - VA5 the form's problems before any plan, and the program of a Topo that names none.
 //! - VA6 the own settings in words (cards, history), and what the worker accepts.
+//! - VA7 a live pick of processors (ADR 0033, made in the CLI; the form has no control for it
+//!   until slice K-3) stays when the priority or the method changes; a rule field replaces it.
 
 use rerun_core::exec::LiveManual;
 use rerun_core::flow::{AdvancedStart, AdvancedView, Bitness, rule_view};
@@ -577,5 +579,64 @@ fn va6_own_settings_in_words_and_what_the_worker_accepts() {
             tx(lang, Msg::AdvSumTitle)
         );
         assert!(crate::vm::own_settings(None, lang).is_none());
+    }
+}
+
+#[test]
+fn va7_a_live_pick_stays_until_a_rule_field_replaces_it() {
+    use rerun_core::flow::Layout;
+    use rerun_core::prim::{CpuPickSpec, LayoutText};
+    let pick = CpuPickSpec {
+        group: 0,
+        processors: (2..=15).collect(),
+        mode: None,
+        layout: LayoutText(Layout(0x991d_d876_c95e_1653)),
+    };
+    let own = Manual {
+        launch: Some(ManualLaunch {
+            pick: Some(pick.clone()),
+            ..ManualLaunch::default()
+        }),
+        ..Manual::default()
+    };
+    for lang in Lang::ALL {
+        let mut v = view();
+        // Steam starts the game itself: a priority reaches it (F5).
+        v.start = AdvancedStart::Topo(rel("game.exe"));
+        v.live = Some(live(own.clone(), Some(5), &[]));
+        v.rule_txn = Some(txn(5));
+        let a = vm(v, lang);
+        let fixes = FixSel::default();
+        // Prefilled: the pick is what is live, nothing to plan, nothing cleared.
+        let mut f = Form::prefilled(&a);
+        let i = f.input(&a, &fixes);
+        assert_eq!((i.manual, i.clearing), (None, None));
+        // A priority: planned with the pick, not instead of it.
+        press(&mut f, &a, &fixes, &[Field::Priority(3)]);
+        let l = f.input(&a, &fixes).manual.unwrap().launch.unwrap();
+        assert_eq!(
+            (l.pick.as_ref(), l.cpu, l.priority),
+            (Some(&pick), None, Some(PrioritySpec::High))
+        );
+        // Back: nothing to plan. The method alone keeps it too.
+        press(&mut f, &a, &fixes, &[Field::Priority(0)]);
+        assert_eq!(f.input(&a, &fixes).manual, None);
+        press(&mut f, &a, &fixes, &[Field::Method(1)]);
+        let l = f.input(&a, &fixes).manual.unwrap().launch.unwrap();
+        assert_eq!(l.pick.as_ref(), Some(&pick));
+        // A rule field replaces it, with the note about it.
+        let mut f = Form::prefilled(&a);
+        press(&mut f, &a, &fixes, &[Field::Smt(false)]);
+        let l = f.input(&a, &fixes).manual.unwrap().launch.unwrap();
+        assert_eq!((l.pick, l.cpu.unwrap().smt), (None, Some(false)));
+        assert_eq!(
+            a.render(&f, &fixes).replaces,
+            Some(tx(lang, Msg::AdvReplaces { n: 5 }))
+        );
+        // The card names it.
+        assert_eq!(
+            manual_lines(&own, lang),
+            [tx(lang, Msg::AdvSumPick { n: 14 })]
+        );
     }
 }

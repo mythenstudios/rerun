@@ -436,7 +436,7 @@ pub(crate) fn cpus_arg(s: &str) -> Result<CpusArg, String> {
         }
         for i in a..=b {
             if mask & (1u64 << i) != 0 {
-                return Err("a processor is named twice".to_owned());
+                return Err(format!("processor {i} is named twice"));
             }
             mask |= 1u64 << i;
         }
@@ -669,7 +669,7 @@ mod tests {
         ] {
             assert!(cpus_arg(bad).is_err(), "[{bad}]");
         }
-        assert_eq!(cpus_arg("0-3,3").unwrap_err(), "a processor is named twice");
+        assert_eq!(cpus_arg("0-3,3").unwrap_err(), "processor 3 is named twice");
         // --cpus excludes --cpu; --cpu-mode needs --cpus.
         let parse =
             |args: &[&str]| Cli::try_parse_from([&["rerun", "plan", "220"][..], args].concat());

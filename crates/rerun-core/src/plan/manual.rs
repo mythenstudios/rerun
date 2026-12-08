@@ -156,8 +156,9 @@ impl Manual {
     }
 
     /// The form rules with `rules`. [`Rules::Recorded`] (a recorded head: revert, `verify`,
-    /// stacking) keeps only the structure (something chosen, a launch part with a rule or a
-    /// priority, no flag twice), never a value rule (the CPU rule's bounds, the number of flags,
+    /// stacking) keeps only the structure (something chosen, a launch part with a rule, a pick or
+    /// a priority, never a rule and a pick together (`RuleAndPick`), the form of a pick
+    /// (`CpuPickSpec::form`: the wire form), no flag twice), never a value rule (the CPU rule's bounds, the number of flags,
     /// the allowlist; security F1 of E-1a): a value rule tightened later never blocks a revert.
     pub(crate) fn check_with(&self, rules: Rules) -> Result<(), ManualError> {
         if self.launch.is_none() && self.layers.is_empty() {

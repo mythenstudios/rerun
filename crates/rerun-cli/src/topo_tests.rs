@@ -77,7 +77,14 @@ fn index(game_sha256: &str) -> String {
 
 /// `lm_sys` with the index for its `game.exe` imported.
 pub(crate) fn sys() -> FakeSystem {
-    let sys = lm_sys(false, &steps(8));
+    sys_with(|b| b)
+}
+
+/// [`sys`] with `f` applied to the fake's builder.
+fn sys_with(
+    f: impl FnOnce(rerun_core::sys::fake::FakeSystemBuilder) -> rerun_core::sys::fake::FakeSystemBuilder,
+) -> FakeSystem {
+    let sys = crate::lm_tests::lm_sys_with(false, &steps(8), f);
     let ix = index(&sha256_of(&sys, "game.exe"));
     sys.fake_fs()
         .put_file(Path::new(INDEX), ix.as_bytes())
@@ -1214,7 +1221,7 @@ fn c_te18_a_start_value_over_a_live_rule() {
         "\noptions set: graphics-api=dx9\n".to_owned(),
         "\nthe launch profile, part by part:\n".to_owned(),
         format!(
-            "\n  cpu rule and priority, kept from transaction {t1} (undo that one after this \
+            "\n  cpu limit and priority, kept from transaction {t1} (undo that one after this \
              one)\n"
         ),
         "\n  run (rerun-launch starts it instead of Steam's program), from option \
@@ -1282,7 +1289,7 @@ fn c_te19_the_parts_of_a_cpu_fix() {
     );
     for line in [
         "\nthe launch profile, part by part:\n",
-        "\n  cpu rule and priority, from fix cores/limit\n",
+        "\n  cpu limit and priority, from fix cores/limit\n",
         "\n  whenever rerun-launch cannot use the profile (it is missing or invalid, Steam's \
          path differs, Steam runs as administrator), it starts Steam's own command unchanged, \
          without the rule: FFLauncher.exe\n",
@@ -1315,7 +1322,7 @@ fn c_te20_own_settings_by_flags() {
     for line in [
         "\nyour own settings (Advanced, not checked by a Topo): method direct (the Topo's), cpu \
          max_threads=8,smt=false, compatibility flags HIGHDPIAWARE\n",
-        "\n  cpu rule and priority, from Advanced (your own setting, not checked)\n",
+        "\n  cpu limit and priority, from Advanced (your own setting, not checked)\n",
         "\nthe launch profile, part by part:\n",
     ] {
         assert!(r.stdout.contains(line), "{line}\n{}", r.stdout);
@@ -1448,7 +1455,7 @@ fn c_te20_own_settings_by_flags() {
         Exit::Report,
     );
     let line = format!(
-        "\nwarning: this plan's cpu rule and priority would replace those of transaction {t}; \
+        "\nwarning: this plan's cpu limit and priority would replace those of transaction {t}; \
          undoing this plan brings them back\n"
     );
     assert!(r.stdout.contains(&line), "{line}\n{}", r.stdout);
@@ -1529,7 +1536,7 @@ fn c_te21_own_settings_without_a_topo() {
          by a Topo)\n",
         "\nyour own settings (Advanced, not checked by a Topo): main executable game.exe, method \
          direct (the default), start game.exe, cpu max_threads=8,smt=false\n",
-        "\n  cpu rule and priority, from Advanced (your own setting, not checked)\n",
+        "\n  cpu limit and priority, from Advanced (your own setting, not checked)\n",
         "main executable: game.exe",
     ] {
         assert!(r.stdout.contains(line), "{line}\n{}", r.stdout);
@@ -1668,7 +1675,7 @@ fn c_te22_own_pick_of_processors() {
     for line in [
         "\nyour own settings (Advanced, not checked by a Topo): method direct (the Topo's), cpus \
          2-15 (mode hard, only on processor layout 991dd876c95e1653)\n",
-        "\n  cpu rule and priority, from Advanced (your own setting, not checked)\n",
+        "\n  cpu limit and priority, from Advanced (your own setting, not checked)\n",
         " cpu your own pick of processors 2-15 of group 0, mode hard, only on processor layout \
          991dd876c95e1653\n",
         "\n  your own pick holds only on this processor layout (991dd876c95e1653); after any \
@@ -1681,7 +1688,10 @@ fn c_te22_own_pick_of_processors() {
     assert_eq!(plans(&sys), 0, "a dry run stores nothing");
     // Stored, applied, reverted: back to before.
     let profiles = format!(r"{RERUN}\profiles");
-    let before = crate::tests::snap_dirs(&sys, &[G]);
+    // The profiles folder as before any profile (made here so it can be compared).
+    sys.fake_fs().mkdir_all(Path::new(&profiles)).unwrap();
+    sys.fake_fs().sync_all();
+    let before = crate::tests::snap_dirs(&sys, &[G, &profiles]);
     let p = expect(
         &sys,
         &["plan", "220", "--cpus", "2-15"],
@@ -1695,18 +1705,14 @@ fn c_te22_own_pick_of_processors() {
         Answer::No,
         Exit::Report,
     ));
-    let applied = crate::tests::snap_dirs(&sys, &[&profiles]);
+    assert!(crate::tests::snap_dirs(&sys, &[G, &profiles]) != before);
     expect(
         &sys,
         &["revert", t.as_str(), "--yes"],
         Answer::No,
         Exit::Report,
     );
-    crate::tests::same(&before, &crate::tests::snap_dirs(&sys, &[G]));
-    assert!(
-        crate::tests::snap_dirs(&sys, &[&profiles]) != applied,
-        "the profile is removed again"
-    );
+    crate::tests::same(&before, &crate::tests::snap_dirs(&sys, &[G, &profiles]));
     // The planner refuses what it cannot bind to this PC.
     for (args, why) in [
         (
@@ -1750,4 +1756,65 @@ fn c_te22_own_pick_of_processors() {
         );
     }
     assert_eq!(plans(&sys), 1, "only the plan applied above is stored");
+}
+
+/// C-TE22 (review S2b, security L1): `--cpus` on a PC whose processors cannot be read plans
+/// nothing (exit 3) and says why, escaped; the form and the app ID are checked before it.
+#[test]
+fn c_te22_own_pick_without_a_readable_topology() {
+    let sys = sys_with(|b| {
+        b.topology_error(
+            rerun_core::sys::SysErrorKind::Other,
+            "fake \u{1b}[2J processors",
+        )
+    });
+    let r = expect(
+        &sys,
+        &["plan", "220", "--cpus", "2-15", "--dry-run"],
+        Answer::No,
+        Exit::Refused,
+    );
+    assert!(
+        r.stderr.starts_with(
+            "rerun: your own pick of processors needs the processor layout of this PC, which \
+             cannot be read: "
+        ),
+        "{}",
+        r.stderr
+    );
+    assert!(!r.stderr.contains('\u{1b}'), "{}", r.stderr);
+    assert_eq!(plans(&sys), 0);
+    // A form error and an app ID that is none come first.
+    let r = expect(
+        &sys,
+        &["plan", "220", "--cpus", "2-15", "--layer", "ZZ_NOT_LISTED"],
+        Answer::No,
+        Exit::Usage,
+    );
+    assert!(
+        r.stderr.contains("not a compatibility flag Rerun sets"),
+        "{}",
+        r.stderr
+    );
+    let r = expect(
+        &sys,
+        &["plan", "0", "--cpus", "2-15"],
+        Answer::No,
+        Exit::Usage,
+    );
+    assert!(r.stderr.contains("not a Steam app ID"), "{}", r.stderr);
+    // The guard (elevation) comes before the processors are read.
+    sys.fake_registry().set_elevated(true);
+    let r = expect(
+        &sys,
+        &["plan", "220", "--cpus", "2-15", "--dry-run"],
+        Answer::No,
+        Exit::Refused,
+    );
+    assert!(
+        !r.stderr.contains("your own pick") && !r.stdout.contains("your own pick"),
+        "{}{}",
+        r.stdout,
+        r.stderr
+    );
 }

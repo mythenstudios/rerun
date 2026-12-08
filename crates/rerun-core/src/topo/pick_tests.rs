@@ -545,6 +545,64 @@ fn k4_a_stale_live_pick_is_refused_under_an_options_plan() {
     same(&with_pick, &snap(&env.sys));
 }
 
+/// Applies [`own_2_15`] with its profile rewritten by hand to `pick` (a profile the planner
+/// would never write: the same layout, but refused).
+fn apply_forged(env: &Env, t: &Topo, pick: CpuPick) -> TxnId {
+    let cpu = ok(R5950X);
+    let mut tp = plan_k(&env.sys, t, &[], &[], Some(&own_2_15()), Some(&cpu)).unwrap();
+    let mut p = profile_of(&tp);
+    p.cpu = Some(CpuLimit::Pick(pick));
+    let bytes = rerun_proto::profile::encode(&p).unwrap();
+    let sha256: [u8; 32] = Sha256::digest(&bytes).into();
+    match tp.plan.ops.iter_mut().find(|o| o.content().is_some()) {
+        Some(crate::plan::Op::CreateFile { content, .. }) => {
+            *content = crate::plan::ContentRef::Inline { bytes, sha256 };
+        }
+        other => panic!("not a new profile: {other:?}"),
+    }
+    applied(env, &tp)
+}
+
+/// Review S2a: a hand-edited live pick on the same layout that the planner refuses is refused
+/// under an options plan with the planner's own words (it is checked as if new), not as a
+/// changed layout.
+#[test]
+fn k4_a_forged_live_pick_on_the_same_layout_is_refused_by_the_planner() {
+    let t = topo();
+    let cpu = ok(R5950X);
+    for (pick, why) in [
+        (
+            CpuPick {
+                group: 0,
+                mask: 0xFFFF_FFFF,
+                mode: Mode::Hard,
+                layout: Layout(L5950X),
+            },
+            "limits nothing",
+        ),
+        (
+            CpuPick {
+                group: 1,
+                mask: 0xFFFC,
+                mode: Mode::Hard,
+                layout: Layout(L5950X),
+            },
+            "processor group 1 does not exist on this PC",
+        ),
+    ] {
+        let env = Env::new(game_sys());
+        let before = snap(&env.sys);
+        let t1 = apply_forged(&env, &t, pick);
+        match plan_k(&env.sys, &t, &[], &["api=dx9"], None, Some(&cpu)) {
+            Err(EngineError::KeptPick { .. }) => panic!("{why}: KeptPick"),
+            Err(e) => assert!(e.to_string().contains(why), "{e}"),
+            Ok(tp) => panic!("{why}: planned {:?}", tp.plan.ops),
+        }
+        reverted(&env, &t1);
+        same(&before, &snap(&env.sys));
+    }
+}
+
 // ---------- K5 ----------
 
 #[test]

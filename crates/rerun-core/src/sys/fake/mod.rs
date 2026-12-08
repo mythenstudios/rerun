@@ -537,6 +537,11 @@ impl FakeSystemBuilder {
         self.set_topology(FakeTopology::from_json(json))
     }
 
+    /// No topology (also after [`Self::topology`]): reading it fails with `kind` and `target`.
+    pub fn topology_error(self, kind: SysErrorKind, target: &str) -> Self {
+        self.set_topology(Ok(FakeTopology::failing(kind, target)))
+    }
+
     /// The processor brand string as `CPUID` returns it (48 raw bytes, unchecked; e.g.
     /// [`RYZEN_5950X_BRAND`]). Without it the fake reports none. Independent of the topology.
     pub fn cpu_brand(mut self, raw: [u8; 48]) -> Self {

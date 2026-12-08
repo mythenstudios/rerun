@@ -17,8 +17,9 @@
 //!   kinds), and what a pick selects here. `rerun system --cpus` draws the map as text; the
 //!   app's map follows with slice K-3.
 
-/// The layout fingerprint of a processor layout (ADR 0033), re-exported for the front ends.
-pub use rerun_proto::cpu::pick::Layout;
+/// The layout fingerprint of a processor layout (ADR 0033) and how it is computed (validates the
+/// topology first), re-exported for the front ends.
+pub use rerun_proto::cpu::pick::{Layout, layout as cpu_layout};
 /// The bitness of a program, as the rule selection takes it (re-exported for the front ends).
 pub use rerun_proto::cpu::rule::Bitness;
 use rerun_proto::cpu::{CpuTopology, TopologyError};

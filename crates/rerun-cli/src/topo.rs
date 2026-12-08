@@ -331,7 +331,7 @@ fn parts_lines(p: &LaunchParts) -> Vec<Message<'static>> {
     let mut m = vec![Message::Topo(TopoMsg::ProfileParts)];
     if let Some(f) = &p.rule {
         m.push(Message::Topo(TopoMsg::ProfilePart {
-            part: "cpu rule and priority".to_owned(),
+            part: "cpu limit and priority".to_owned(),
             from: from_text(f),
             path: None,
         }));
@@ -368,7 +368,7 @@ fn warning_text(w: &Warning) -> String {
             step.as_str()
         ),
         Warning::ReplacesRule { txn } => format!(
-            "warning: this plan's cpu rule and priority would replace those of transaction \
+            "warning: this plan's cpu limit and priority would replace those of transaction \
              {txn}; undoing this plan brings them back"
         ),
         Warning::ManualAntiCheat { step } => format!(
@@ -582,6 +582,29 @@ fn failed<W: Write, E: Write>(
 }
 
 /// `rerun plan <app-id>` (module docs).
+/// `sel` with its own pick of processors bound to the layout of this PC (`None`: no pick);
+/// `Err`: why the layout cannot be read (raw).
+fn bind_pick(host: &Host<'_>, sel: &Selection) -> Result<Option<Selection>, String> {
+    let Some(m) = &sel.manual else {
+        return Ok(None);
+    };
+    if m.launch.as_ref().is_none_or(|l| l.pick.is_none()) {
+        return Ok(None);
+    }
+    let t = host.sys.topology().read().map_err(|e| e.to_string())?;
+    let layout = flow::cpu_layout(&t).map_err(|e| e.to_string())?;
+    let mut s = sel.clone();
+    if let Some(p) = s
+        .manual
+        .as_mut()
+        .and_then(|m| m.launch.as_mut())
+        .and_then(|l| l.pick.as_mut())
+    {
+        p.layout = rerun_core::prim::LayoutText(layout);
+    }
+    Ok(Some(s))
+}
+
 pub fn plan<W: Write, E: Write>(
     host: &Host<'_>,
     app_id: u32,
@@ -604,6 +627,22 @@ fn run<W: Write, E: Write>(
     err: &mut Out<E>,
 ) -> Result<Exit, Exit> {
     let g = flow::guard(host.env()).map_err(|x| gate(err, x))?;
+    // ADR 0033 (security L1): `--cpus` is bound to the processor layout read now, after the
+    // form, the app ID and the guard.
+    let bound;
+    let sel = match bind_pick(host, sel) {
+        Ok(None) => sel,
+        Ok(Some(s)) => {
+            bound = s;
+            &bound
+        }
+        Err(why) => {
+            let _ = err.lines(&[Message::PickNoLayout {
+                why: escape::text(&why).into_owned(),
+            }]);
+            return Ok(Exit::Refused);
+        }
+    };
     if sel.picks.is_empty() && sel.choices.is_empty() && sel.manual.is_none() {
         // The report: nothing is stored, nothing created.
         let v = flow::game(&g, app_id).map_err(|r| refusal(out, err, r))?;
@@ -879,7 +918,7 @@ mod parts_tests {
             [
                 "the launch profile, part by part:".to_owned(),
                 format!(
-                    "  cpu rule and priority, kept from transaction {t} (undo that one after \
+                    "  cpu limit and priority, kept from transaction {t} (undo that one after \
                      this one)"
                 ),
                 "  run (rerun-launch starts it instead of Steam's program), from option \

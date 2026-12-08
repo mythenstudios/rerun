@@ -122,6 +122,15 @@ pub(crate) fn steps(max: u16) -> String {
 /// Steam with app 220 in `G` (a launcher and an x86 game), the 5950X topology, and the shim in
 /// the install folder unless `no_shim`.
 pub(crate) fn lm_sys(no_shim: bool, json: &str) -> FakeSystem {
+    lm_sys_with(no_shim, json, |b| b)
+}
+
+/// [`lm_sys`] with `f` applied to the builder last.
+pub(crate) fn lm_sys_with(
+    no_shim: bool,
+    json: &str,
+    f: impl FnOnce(rerun_core::sys::fake::FakeSystemBuilder) -> rerun_core::sys::fake::FakeSystemBuilder,
+) -> FakeSystem {
     let acf = "\"AppState\"\n{\n\t\"appid\"\t\t\"220\"\n\t\"name\"\t\t\"G\"\n\t\"StateFlags\"\t\t\"4\"\n\t\"installdir\"\t\t\"G\"\n}\n";
     let mut b = bare()
         .value(
@@ -143,7 +152,7 @@ pub(crate) fn lm_sys(no_shim: bool, json: &str) -> FakeSystem {
     if !no_shim {
         b = b.file(format!(r"{INSTALL}\rerun-launch.exe"), x64());
     }
-    build(b, json)
+    build(f(b), json)
 }
 
 fn option() -> String {

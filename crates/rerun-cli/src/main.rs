@@ -162,18 +162,10 @@ fn run<W: io::Write, E: io::Write>(
             start,
             dry_run,
         } => {
-            // ADR 0033: a pick is bound to the processor layout of this PC, read now (its form
-            // was checked by `--cpus`'s parser; the planner checks it on the same layout).
-            let pick = match &cpus {
-                None => None,
-                Some(c) => match host.sys.topology().read() {
-                    Ok(t) => match rerun_core::flow::cpu_map(&t, rerun_core::flow::Bitness::X64) {
-                        Ok(map) => Some(c.spec(cpu_mode, map.layout)),
-                        Err(e) => return no_layout(&e.to_string(), err),
-                    },
-                    Err(e) => return no_layout(&e.to_string(), err),
-                },
-            };
+            // ADR 0033 (security L1): a pick is bound to the processor layout of this PC, read
+            // only after the form, the app ID and the guard (`topo::plan`); until then the
+            // layout is a placeholder the form check does not look at.
+            let pick = cpus.map(|c| c.spec(cpu_mode, rerun_core::flow::Layout(0)));
             let manual = cli::ManualFlags {
                 method,
                 cpu,
@@ -223,14 +215,6 @@ fn run<W: io::Write, E: io::Write>(
         } => store::remove(host, None, dry_run, yes, out, err),
         Command::UninstallCheck => uninstall::check(host, out, err),
     }
-}
-
-/// `--cpus` without a readable processor layout: nothing planned (exit 3).
-fn no_layout<E: io::Write>(why: &str, err: &mut Out<E>) -> Exit {
-    let _ = err.lines(&[Message::PickNoLayout {
-        why: escape::text(why).into_owned(),
-    }]);
-    Exit::Refused
 }
 
 /// `rerun plan`: an app ID with picks, choices and the user's own settings (ADR 0029), or in a

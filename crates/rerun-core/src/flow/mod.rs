@@ -85,8 +85,8 @@ mod write;
 
 pub use advanced::{
     AdvancedStart, AdvancedView, Bitness, BlockKind, CoreKind, CpuMapView, Layout, MapBlock,
-    MapCore, MapGroup, MapThread, ThreadLock, cpu_map, cpu_topology, pick_view, rule_view,
-    thread_steps,
+    MapCore, MapGroup, MapThread, ThreadLock, cpu_layout, cpu_map, cpu_topology, pick_view,
+    rule_view, thread_steps,
 };
 pub(crate) use game::with_topo;
 pub use game::{

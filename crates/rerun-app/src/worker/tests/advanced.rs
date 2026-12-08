@@ -741,7 +741,7 @@ fn aa7_an_own_rule_over_a_live_one_warns_and_undoes_in_order() {
     assert!(
         pv.warnings
             .iter()
-            .any(|w| w.text.contains("replaces the CPU rule")
+            .any(|w| w.text.contains("replaces the CPU limit")
                 && w.detail
                     .as_ref()
                     .is_some_and(|d| d.as_str().contains(&t1.seq().to_string()))),
@@ -780,7 +780,7 @@ fn aa7_an_own_rule_over_a_live_one_warns_and_undoes_in_order() {
     assert!(
         vm.warnings
             .iter()
-            .any(|w| w.text.contains("replaces the CPU rule"))
+            .any(|w| w.text.contains("replaces the CPU limit"))
     );
 
     // Undo in order: the newest first brings the first rule back bit for bit.

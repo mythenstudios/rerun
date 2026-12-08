@@ -262,6 +262,10 @@ pub struct Form {
     main: Option<RelPath>,
     /// Flags chosen now (a flag that is live is not in here).
     flags: BTreeSet<String>,
+    /// A live pick of processors (ADR 0033, made in the CLI; the form has no control for it
+    /// until slice K-3): planned on with the launch part while no rule field is set, so a
+    /// change of the priority or the method keeps it; a rule field replaces it.
+    pick: Option<rerun_core::prim::CpuPickSpec>,
 }
 
 impl Default for Form {
@@ -280,6 +284,7 @@ impl Default for Form {
             start: None,
             main: None,
             flags: BTreeSet::new(),
+            pick: None,
         }
     }
 }
@@ -321,6 +326,7 @@ impl Form {
             f.method = l.method;
             f.priority = l.priority;
             f.start = l.start.clone();
+            f.pick = l.pick.clone();
             if let Some(c) = &l.cpu {
                 f.max_threads = c.max_threads;
                 f.smt = c.smt.unwrap_or(true);
@@ -367,6 +373,8 @@ impl Form {
             *self = Self::prefilled(a);
             return;
         }
+        // A live pick is the live state's, never typed: the one live now.
+        self.pick = Self::prefilled(a).pick;
         if let AdvancedStart::Choose(list) = &v.start {
             if self.start.as_ref().is_some_and(|s| !list.contains(s)) {
                 self.start = None;
@@ -410,7 +418,12 @@ impl Form {
 
     fn launch_part(&self, v: &AdvancedView) -> Option<ManualLaunch> {
         let cpu = self.cpu();
-        if cpu.is_none() && self.priority.is_none() && self.method.is_none() {
+        let pick = if cpu.is_none() {
+            self.pick.clone()
+        } else {
+            None
+        };
+        if cpu.is_none() && pick.is_none() && self.priority.is_none() && self.method.is_none() {
             return None;
         }
         Some(ManualLaunch {
@@ -421,7 +434,7 @@ impl Form {
             },
             cpu,
             priority: self.priority,
-            pick: None,
+            pick,
         })
     }
 

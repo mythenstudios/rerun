@@ -1411,6 +1411,7 @@ fn s1_e_encode_refuses_a_slot_the_frozen_rules_refuse() {
             reg: RegPolicy.reader(&env.sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     );
     // The planner builds the slot with the looser current set and ends with `Plan::encode`,
