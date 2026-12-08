@@ -419,6 +419,7 @@ fn plan_with(
         reg: RegPolicy.reader(sys),
         app_path: None,
         user_data: None,
+        cpu: None,
     };
     let facts = Facts {
         profile,
@@ -916,6 +917,7 @@ fn tb_the_plan_has_the_bytes_of_the_same_step_file() {
             reg: RegPolicy.reader(&sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     )
     .unwrap();
@@ -1005,6 +1007,7 @@ fn tc_from_a_signed_index() {
         reg: RegPolicy.reader(&sys),
         app_path: None,
         user_data: None,
+        cpu: None,
     };
     let profile = full();
     let facts = Facts {
@@ -1070,6 +1073,7 @@ fn fx1_a_known_topo_is_planned_next_to_a_future_one() {
         reg: RegPolicy.reader(&sys),
         app_path: None,
         user_data: None,
+        cpu: None,
     };
     let profile = full();
     let facts = Facts {
@@ -1461,6 +1465,7 @@ fn plan_pkgs(
         reg: RegPolicy.reader(sys),
         app_path: None,
         user_data: None,
+        cpu: None,
     };
     let profile = full();
     let facts = Facts {

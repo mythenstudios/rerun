@@ -83,6 +83,15 @@ pub struct LiveManual {
     pub flags: Vec<(TokenName, TxnId)>,
 }
 
+impl LiveManual {
+    /// The live hand pick of processors (ADR 0033), if the live launch part holds one: what the
+    /// form shows again and what a plan that keeps the launch part carries over (checked against
+    /// this PC's layout).
+    pub fn pick(&self) -> Option<&crate::prim::CpuPickSpec> {
+        self.manual.launch.as_ref()?.pick.as_ref()
+    }
+}
+
 /// What is live for one game.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LiveState {

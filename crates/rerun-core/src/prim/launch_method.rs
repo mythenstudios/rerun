@@ -15,8 +15,8 @@
 //!   stored on disk, so the folders are byte for byte equal; not `start` itself), which the shim
 //!   starts with the rule when Steam starts `start`; `args` are 1 to 8 arguments of the pattern
 //!   `rerun_proto::profile::LaunchArg` ([`LaunchArgText`]), at most 512 bytes, appended to the
-//!   command line the shim starts. A step needs at least one of `cpu`, `priority`, `run`,
-//!   `args`. Every profile is written as format 3.
+//!   command line the shim starts. A step needs at least one of `cpu`, `pick`, `priority`,
+//!   `run`, `args`. Every profile is written as format 3.
 //! - **The target** (P3-4 P1, P4): `direct` sets the rule on what it starts, so `target` is
 //!   `run` if the step has one, else `start`. `watch` sets it on a new process of the main
 //!   executable found after the start:
@@ -42,6 +42,13 @@
 //!   refused (`inproc`, phase 6); `method: auto` refused (the Topo engine chooses, phase 4).
 //!   None of `cpu`, `priority`, `run` and `args` is refused (F9), and so is a second
 //!   `launch_method` step.
+//! - **A hand pick** (`pick`, ADR 0033; only the user's own settings): one processor group, the
+//!   indices within it, the mode and the fingerprint of the layout it was made on, never with
+//!   `cpu`. Planned only on the topology the front end read ([`PlanCtx::cpu`]): refused without a
+//!   readable topology, on another layout, for a group this PC does not have or an index it
+//!   lacks, with an index of 32 or above for an x86 chain (F6, ADR 0022 B6), and when it names
+//!   every logical processor of the computer ("limits nothing"). LP E-cores are allowed (D2 b).
+//!   F5 holds for a soft pick as for a soft rule. The profile holds `cpu=pick` (format 3).
 //! - **`watch_timeout_s`** of every profile is [`WATCH_TIMEOUT_S`] (120, the format's largest
 //!   value; the search time of `watch`, unread by the shim for `direct`; review N3, P3-4 P5), so
 //!   equal rules give equal bytes, and `direct` and `watch` replace the same profile (one ID).
@@ -52,13 +59,15 @@
 //!   with one link → `ReplaceFile` (a rest after `forget`; the revert restores it); a folder, a link, a reparse point or anything
 //!   larger is refused (Rerun leaves what is not its own).
 //!
-//! [`on_this_machine`] is the preview's view of the rule on this computer: it reads only the
-//! topology and is never part of the plan (CPU Set IDs are runtime values; the shim selects at
-//! every start).
+//! [`on_this_machine`] is the preview's view of the rule or the pick on this computer: it reads
+//! only the topology and is never part of the plan (CPU Set IDs are runtime values; the shim
+//! selects at every start).
 
 use rerun_proto::cpu::CpuTopology;
+use rerun_proto::cpu::pick::{self, CpuPick, Layout, PickError};
 use rerun_proto::cpu::rule::{
-    Bitness, CpuLimit, CpuRule, ExcludeFirst, Mode, Prefer, PreferL3, SelectError, select,
+    Bitness, CpuRule, ExcludeFirst, Mode, Prefer, PreferL3, SelectError, Selection,
+    X86_INDEX_LIMIT, select,
 };
 use rerun_proto::profile::{
     self as proto, LaunchArg, LaunchProfile, MAX_ARGS, MAX_ARGS_BYTES, MAX_WATCH_TIMEOUT_S, Method,
@@ -81,6 +90,8 @@ use crate::policy::root::GameOrigin;
 use crate::sys::SysResult;
 use crate::sys::fs::{Attrs, EntryKind};
 
+/// The CPU limit of a decoded profile, a rule or a hand pick (ADR 0033), typed.
+pub use rerun_proto::cpu::rule::CpuLimit;
 /// The rule types a front end shows (`MachineView`).
 pub use rerun_proto::cpu::rule::{Mode as RuleMode, SelectStep};
 /// The method of a decoded profile, typed (`ProfileShown::decoded`; review N3).
@@ -109,6 +120,11 @@ pub struct LaunchMethodSpec {
     /// The priority class.
     #[serde(default)]
     pub priority: Option<PrioritySpec>,
+    /// A hand pick of logical processors instead of a rule (ADR 0033): only from the user's own
+    /// settings (`ManualLaunch::pick`; a Topo cannot express it), never together with `cpu`.
+    /// Not written when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<CpuPickSpec>,
     /// The program the shim starts instead of `start` (profile format 3, `direct` only): a
     /// plain `.exe` in the folder of `start`, relative to the game folder. Not written when not
     /// given.
@@ -356,6 +372,219 @@ impl CpuRuleSpec {
     }
 }
 
+/// The fingerprint of a processor layout on the wire: exactly 16 lower-case hex digits
+/// (`rerun_proto::cpu::pick::Layout`, procedure v1, ADR 0033).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct LayoutText(pub Layout);
+
+impl TryFrom<String> for LayoutText {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        Layout::from_hex(&s)
+            .map(Self)
+            .ok_or_else(|| "a processor layout is exactly 16 lower-case hex digits".to_owned())
+    }
+}
+
+impl From<LayoutText> for String {
+    fn from(l: LayoutText) -> Self {
+        l.0.to_hex()
+    }
+}
+
+/// A hand pick of logical processors (ADR 0033): one processor group, the indices within it,
+/// hard or soft, and the fingerprint of the processor layout it was made on. Only the user's own
+/// settings hold one (`ManualLaunch::pick`); the catalogue has no such field, so a Topo cannot
+/// express it. The form ([`Self::form`]) is structure only; whether the processors exist, the
+/// layout is this PC's and the pick limits anything is the planner's (it reads the topology).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CpuPickSpec {
+    /// The processor group.
+    pub group: u16,
+    /// Indices within the group, ascending, each once, each below 64; 1 to 64 entries.
+    pub processors: Vec<u8>,
+    /// Default `hard`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<ModeSpec>,
+    /// The layout the user picked on.
+    pub layout: LayoutText,
+}
+
+/// Why the form of a pick is refused (structure only, [`CpuPickSpec::form`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PickForm {
+    /// No processor.
+    #[error("your own pick names no processor")]
+    Empty,
+    /// An index of 64 or above (a group has at most 64 logical processors).
+    #[error("your own pick names a processor index of 64 or above (a group has at most 64)")]
+    Index,
+    /// Not ascending, or an index twice.
+    #[error("your own pick does not name its processors in ascending order, each once")]
+    Order,
+}
+
+impl CpuPickSpec {
+    /// The step of a pick a profile holds (carry-over): every field named, so [`Self::pick`]
+    /// gives the same pick back and the profile the same bytes.
+    pub fn of_pick(p: &CpuPick) -> Self {
+        Self {
+            group: p.group,
+            processors: (0..64u8).filter(|i| p.mask & (1u64 << i) != 0).collect(),
+            mode: Some(match p.mode {
+                Mode::Hard => ModeSpec::Hard,
+                Mode::Soft => ModeSpec::Soft,
+            }),
+            layout: LayoutText(p.layout),
+        }
+    }
+
+    /// The structure of the pick: 1 to 64 indices, ascending, each once, each below 64.
+    ///
+    /// # Errors
+    /// [`PickForm`].
+    pub fn form(&self) -> Result<(), PickForm> {
+        if self.processors.is_empty() {
+            return Err(PickForm::Empty);
+        }
+        if self.processors.iter().any(|i| *i >= 64) {
+            return Err(PickForm::Index);
+        }
+        if self.processors.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(PickForm::Order);
+        }
+        Ok(())
+    }
+
+    /// Hard (the default) or soft.
+    pub fn mode(&self) -> Mode {
+        match self.mode {
+            Some(ModeSpec::Soft) => Mode::Soft,
+            Some(ModeSpec::Hard) | None => Mode::Hard,
+        }
+    }
+
+    /// The pick as a profile holds it (group, mask, mode, layout), if its form holds.
+    ///
+    /// # Errors
+    /// [`PickForm`].
+    pub fn pick(&self) -> Result<CpuPick, PickForm> {
+        self.form()?;
+        Ok(CpuPick {
+            group: self.group,
+            mask: self.processors.iter().fold(0u64, |m, i| m | (1u64 << i)),
+            mode: self.mode(),
+            layout: self.layout.0,
+        })
+    }
+}
+
+/// The processor indices of `mask` as the CLI's `--cpus` takes them: ascending, runs of three or
+/// more as `a-b`, separated by `,` (`2-15`, `0,2,4-7`).
+pub fn processor_ranges(mask: u64) -> String {
+    let mut out: Vec<(u8, u8)> = Vec::new();
+    for i in (0..64u8).filter(|i| mask & (1u64 << i) != 0) {
+        match out.last_mut() {
+            Some((_, to)) if *to + 1 == i => *to = i,
+            _ => out.push((i, i)),
+        }
+    }
+    let mut words = Vec::new();
+    for (a, b) in out {
+        match b - a {
+            0 => words.push(a.to_string()),
+            1 => {
+                words.push(a.to_string());
+                words.push(b.to_string());
+            }
+            _ => words.push(format!("{a}-{b}")),
+        }
+    }
+    words.join(",")
+}
+
+/// The logical processors of group `group` of `t` as a mask.
+fn group_mask(t: &CpuTopology, group: u16) -> u64 {
+    t.cpus
+        .iter()
+        .filter(|c| c.group == group)
+        .fold(0u64, |m, c| m | (1u64 << c.index))
+}
+
+/// The planner's rules for a hand pick (ADR 0033, "Planner"), on the topology the front end read:
+/// a readable topology, the same layout, a group that exists, only its processors, below index
+/// 32 for an x86 chain, and not every logical processor of the computer ("limits nothing"). LP
+/// E-cores are allowed (D2 b; the readout notes them).
+fn check_pick(ctx: &PlanCtx<'_>, p: &CpuPick, bitness: Bitness) -> Result<(), PlanError> {
+    let topo = match ctx.cpu {
+        None => {
+            return Err(refuse(
+                "your own pick of processors needs the processors of this PC, which were not \
+                 read",
+            ));
+        }
+        Some(Err(e)) => {
+            return Err(refuse(format!(
+                "your own pick of processors needs the processors of this PC, which cannot be \
+                 read: {}",
+                crate::escape::text(e)
+            )));
+        }
+        Some(Ok(t)) => t,
+    };
+    let now = pick::layout(topo).map_err(|e| {
+        refuse(format!(
+            "your own pick of processors needs the processors of this PC, which are not \
+             valid: {e}"
+        ))
+    })?;
+    if now != p.layout {
+        return Err(refuse(format!(
+            "your own pick of processors does not match the processor layout of this PC (made \
+             on layout {}, this PC has {now}: another CPU, or SMT or cores switched in the \
+             firmware); pick the processors again",
+            p.layout
+        )));
+    }
+    let in_group = group_mask(topo, p.group);
+    if in_group == 0 {
+        // `cpus` is sorted by (group, index): equal groups are adjacent.
+        let mut groups: Vec<String> = topo.cpus.iter().map(|c| c.group.to_string()).collect();
+        groups.dedup();
+        return Err(refuse(format!(
+            "processor group {} does not exist on this PC (its groups: {})",
+            p.group,
+            groups.join(", ")
+        )));
+    }
+    let missing = p.mask & !in_group;
+    if missing != 0 {
+        return Err(refuse(format!(
+            "processors {} of group {} do not exist on this PC (the group has {})",
+            processor_ranges(missing),
+            p.group,
+            processor_ranges(in_group)
+        )));
+    }
+    if bitness == Bitness::X86 && p.mask >> X86_INDEX_LIMIT != 0 {
+        return Err(refuse(format!(
+            "a 32-bit program (x86) can use processors 0 to 31 of a group only; your own pick \
+             names {}",
+            processor_ranges(p.mask >> X86_INDEX_LIMIT << X86_INDEX_LIMIT)
+        )));
+    }
+    if usize::try_from(p.mask.count_ones()).ok() == Some(topo.cpus.len()) {
+        return Err(refuse(
+            "your own pick names every logical processor of this PC: it limits nothing (pick \
+             fewer, or leave the CPU limit out)",
+        ));
+    }
+    Ok(())
+}
+
 /// The shim's file name in Rerun's installation folder.
 pub const SHIM: &str = "rerun-launch.exe";
 
@@ -494,9 +723,19 @@ pub(crate) fn plan_into(
             "method auto is chosen by the Topo engine (phase 4); name direct or watch",
         ));
     }
-    if spec.cpu.is_none() && spec.priority.is_none() && spec.run.is_none() && spec.args.is_empty() {
+    if spec.cpu.is_some() && spec.pick.is_some() {
         return Err(refuse(
-            "none of cpu, priority, run and args: nothing to apply",
+            "cpu and pick together: a CPU rule or your own pick of processors, not both",
+        ));
+    }
+    if spec.cpu.is_none()
+        && spec.pick.is_none()
+        && spec.priority.is_none()
+        && spec.run.is_none()
+        && spec.args.is_empty()
+    {
+        return Err(refuse(
+            "none of cpu, pick, priority, run and args: nothing to apply",
         ));
     }
     if (spec.run.is_some() || !spec.args.is_empty()) && spec.method != MethodSpec::Direct {
@@ -515,6 +754,12 @@ pub(crate) fn plan_into(
         )));
     }
     let rule = spec.cpu.as_ref().map(CpuRuleSpec::rule).transpose()?;
+    let pick = spec
+        .pick
+        .as_ref()
+        .map(|p| p.pick().map_err(|e| refuse(e.to_string())))
+        .transpose()?;
+    let mode = rule.map(|r| r.mode).or(pick.map(|p| p.mode));
     let game = ctx.game;
     let app_id = match (game.origin(), ctx.steam_app) {
         (GameOrigin::Store { .. }, Some(id)) => id,
@@ -573,7 +818,7 @@ pub(crate) fn plan_into(
     // F5 (`direct` only, P3-4 P2): soft rules and priority classes reach only the started
     // program; `watch` sets them on the game.
     if !watch && fold(started.as_str()) != fold(main.as_str()) {
-        if rule.is_some_and(|r| r.mode == Mode::Soft) {
+        if mode == Some(Mode::Soft) {
             return Err(refuse(format!(
                 "{who} {}, not the game {}: CPU Sets (mode soft) reach only the started \
                  program; use mode hard (the game inherits the job) or method watch",
@@ -638,8 +883,15 @@ pub(crate) fn plan_into(
             PrioritySpec::High => Priority::High,
         }),
         watch_timeout_s: WATCH_TIMEOUT_S,
-        // A rule only: the step plans no hand pick before slice K-2 (ADR 0033).
-        cpu: rule.map(CpuLimit::Rule),
+        cpu: match (rule, pick) {
+            (Some(r), _) => Some(CpuLimit::Rule(r)),
+            (None, Some(p)) => {
+                // ADR 0033: checked on this PC's topology, for the bitness of the chain (B6).
+                check_pick(ctx, &p, bitness)?;
+                Some(CpuLimit::Pick(p))
+            }
+            (None, None) => None,
+        },
         run: run_abs,
         args,
     };
@@ -668,7 +920,7 @@ fn folder_of(p: &RelPath) -> &str {
     s.rfind('\\').map_or("", |i| &s[..=i])
 }
 
-/// What a rule selects on this computer now (preview only, never in the plan).
+/// What a rule or a hand pick selects on this computer now (preview only, never in the plan).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineView {
     /// The selection, or why there is none.
@@ -676,8 +928,12 @@ pub struct MachineView {
     /// Processor groups of this computer (0 if the topology is unknown).
     pub groups: u16,
     /// A 32-bit game on a group of more than 32 logical processors (ADR 0022 B6): it gets
-    /// processors 0 to 31 of that group only.
+    /// processors 0 to 31 of that group only (a rule; a pick names them itself).
     pub x86_capped: bool,
+    /// Logical processors of the selection on LP E-cores (a last-level cache below the top
+    /// level of their group): only a hand pick holds them (ADR 0033, D2 b), and the readout
+    /// notes it; a rule never selects them (0).
+    pub low_power: u16,
 }
 
 /// A selection for display.
@@ -702,7 +958,7 @@ pub struct SelectionShown {
 /// Why there is no selection to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MachineWhy {
-    /// The profile has no CPU rule (priority only).
+    /// The profile has no CPU rule and no pick (priority only).
     NoRule,
     /// The topology cannot be read or is invalid (the reason, escaped); `rerun-launch` decides
     /// at every start.
@@ -712,6 +968,13 @@ pub enum MachineWhy {
         /// The step that emptied the candidates.
         after: SelectStep,
     },
+    /// The hand pick was made on another processor layout (ADR 0033): `rerun-launch` starts the
+    /// game unchanged (`layout_changed`); the processors have to be picked again.
+    LayoutChanged,
+    /// The hand pick names a processor this computer's group does not have, or one a 32-bit
+    /// game cannot use, on the same layout (only a hand-edited profile can): `rerun-launch`
+    /// starts the game unchanged (`selection_empty`).
+    PickMissing,
 }
 
 /// What the launcher case (F5) leaves open for the user's own launch settings (the Advanced
@@ -743,15 +1006,16 @@ pub fn allowed(
     }
 }
 
-/// The rule of `p` on the topology `topo` (module docs). A profile with a hand pick (ADR 0033)
-/// shows as one without a rule: this build plans no pick, and its readout (with the layout
-/// check) comes with slice K-2; a pick is never shown as the selection of a rule.
+/// The CPU limit of `p` on the topology `topo` (module docs): a rule's selection, or a hand
+/// pick's (ADR 0033) when the layout is the one it was made on; never a pick mapped onto another
+/// layout.
 pub fn on_this_machine(topo: SysResult<CpuTopology>, p: &LaunchProfile) -> MachineView {
-    view(
-        topo.as_ref().map_err(ToString::to_string),
-        p.cpu.as_ref().and_then(CpuLimit::rule),
-        p.bitness,
-    )
+    let topo = topo.as_ref().map_err(ToString::to_string);
+    match &p.cpu {
+        Some(CpuLimit::Pick(pick)) => pick_view(topo, pick, p.bitness),
+        Some(CpuLimit::Rule(r)) => view(topo, Some(r), p.bitness),
+        None => view(topo, None, p.bitness),
+    }
 }
 
 /// The rule `rule` of the user's own settings on the topology `topo` (the Advanced section's live
@@ -771,6 +1035,68 @@ pub fn rule_on_this_machine(
     )
 }
 
+/// The hand pick `pick` of the user's own settings on the topology `topo` (ADR 0033): the same
+/// selection as [`on_this_machine`] makes for the profile the pick would become, for a program
+/// of `bitness`; `LayoutChanged` when it was made on another layout. A pick whose form does not
+/// hold (no processor, out of order) shows as no limit: the form's own check refuses it before
+/// any plan.
+pub fn pick_on_this_machine(
+    topo: Result<&CpuTopology, &str>,
+    pick: &CpuPickSpec,
+    bitness: Bitness,
+) -> MachineView {
+    let topo = topo.map_err(str::to_owned);
+    match pick.pick() {
+        Ok(p) => pick_view(topo, &p, bitness),
+        Err(_) => view(topo, None, bitness),
+    }
+}
+
+/// The view of an unknown topology.
+fn unknown(e: &str) -> MachineView {
+    MachineView {
+        selection: Err(MachineWhy::Topology(crate::escape::text(e).to_string())),
+        groups: 0,
+        x86_capped: false,
+        low_power: 0,
+    }
+}
+
+/// The number of processor groups of `topo`.
+fn group_count(topo: &CpuTopology) -> u16 {
+    let mut groups: Vec<u16> = topo.cpus.iter().map(|c| c.group).collect();
+    groups.sort_unstable();
+    groups.dedup();
+    u16::try_from(groups.len()).unwrap_or(u16::MAX)
+}
+
+/// A view without a selection.
+fn without(why: MachineWhy, groups: u16) -> MachineView {
+    MachineView {
+        selection: Err(why),
+        groups,
+        x86_capped: false,
+        low_power: 0,
+    }
+}
+
+fn pick_view(topo: Result<&CpuTopology, String>, pick: &CpuPick, bitness: Bitness) -> MachineView {
+    let topo = match topo {
+        Ok(t) => t,
+        Err(e) => return unknown(&e),
+    };
+    let groups = group_count(topo);
+    match pick::resolve(topo, pick, bitness) {
+        Ok(sel) => selection_view(topo, &sel, pick.mode, groups, false),
+        Err(PickError::Invalid(e)) => without(
+            MachineWhy::Topology(crate::escape::text(&e.to_string()).to_string()),
+            groups,
+        ),
+        Err(PickError::LayoutChanged) => without(MachineWhy::LayoutChanged, groups),
+        Err(PickError::Missing | PickError::Bitness) => without(MachineWhy::PickMissing, groups),
+    }
+}
+
 fn view(
     topo: Result<&CpuTopology, String>,
     cpu: Option<&CpuRule>,
@@ -778,44 +1104,42 @@ fn view(
 ) -> MachineView {
     let topo = match topo {
         Ok(t) => t,
-        Err(e) => {
-            return MachineView {
-                selection: Err(MachineWhy::Topology(crate::escape::text(&e).to_string())),
-                groups: 0,
-                x86_capped: false,
-            };
-        }
+        Err(e) => return unknown(&e),
     };
-    let mut groups: Vec<u16> = topo.cpus.iter().map(|c| c.group).collect();
-    groups.sort_unstable();
-    groups.dedup();
-    let groups = u16::try_from(groups.len()).unwrap_or(u16::MAX);
+    let groups = group_count(topo);
     let Some(rule) = cpu else {
-        return MachineView {
-            selection: Err(MachineWhy::NoRule),
-            groups,
-            x86_capped: false,
-        };
+        return without(MachineWhy::NoRule, groups);
     };
     let sel = match select(topo, rule, bitness) {
         Ok(s) => s,
         Err(SelectError::Empty { after }) => {
-            return MachineView {
-                selection: Err(MachineWhy::Empty { after }),
-                groups,
-                x86_capped: false,
-            };
+            return without(MachineWhy::Empty { after }, groups);
         }
         Err(e @ SelectError::Invalid(_)) => {
-            return MachineView {
-                selection: Err(MachineWhy::Topology(
-                    crate::escape::text(&e.to_string()).to_string(),
-                )),
+            return without(
+                MachineWhy::Topology(crate::escape::text(&e.to_string()).to_string()),
                 groups,
-                x86_capped: false,
-            };
+            );
         }
     };
+    let in_group = topo.cpus.iter().filter(|c| c.group == sel.group).count();
+    selection_view(
+        topo,
+        &sel,
+        rule.mode,
+        groups,
+        bitness == Bitness::X86 && in_group > 32,
+    )
+}
+
+/// The view of a selection on `topo`.
+fn selection_view(
+    topo: &CpuTopology,
+    sel: &Selection,
+    mode: Mode,
+    groups: u16,
+    x86_capped: bool,
+) -> MachineView {
     let chosen: Vec<_> = topo
         .cpus
         .iter()
@@ -824,6 +1148,12 @@ fn view(
     let mut cores: Vec<u32> = chosen.iter().map(|c| c.core).collect();
     cores.sort_unstable();
     cores.dedup();
+    let level = |llc: u32| {
+        usize::try_from(llc)
+            .ok()
+            .and_then(|i| topo.llcs.get(i))
+            .map(|l| l.level)
+    };
     let llc = match chosen.first() {
         Some(f) if chosen.iter().all(|c| c.llc == f.llc) => usize::try_from(f.llc)
             .ok()
@@ -831,7 +1161,14 @@ fn view(
             .map(|l| (f.llc, l.level, l.size)),
         _ => None,
     };
-    let in_group = topo.cpus.iter().filter(|c| c.group == sel.group).count();
+    // LP E-cores: a last-level cache below the top level of the group (docs/03, step 1).
+    let top = topo
+        .cpus
+        .iter()
+        .filter(|c| c.group == sel.group)
+        .filter_map(|c| level(c.llc))
+        .max();
+    let low_power = chosen.iter().filter(|c| level(c.llc) < top).count();
     MachineView {
         selection: Ok(SelectionShown {
             threads: sel.threads,
@@ -840,9 +1177,10 @@ fn view(
             mask: sel.mask,
             cores,
             llc,
-            mode: rule.mode,
+            mode,
         }),
         groups,
-        x86_capped: bitness == Bitness::X86 && in_group > 32,
+        x86_capped,
+        low_power: u16::try_from(low_power).unwrap_or(u16::MAX),
     }
 }

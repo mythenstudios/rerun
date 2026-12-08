@@ -159,6 +159,7 @@ fn plan_on(sys: &FakeSystem, t: &Topo, p: &[&str], c: &[&str]) -> Result<TopoPla
         reg: RegPolicy.reader(sys),
         app_path: None,
         user_data: None,
+        cpu: None,
     };
     let prof = profile();
     let facts = Facts {

@@ -112,6 +112,7 @@ fn game_plan(env: &Env, app_id: u32, steps: &[Step]) -> Plan {
             reg: RegPolicy.reader(&env.sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     )
     .unwrap_or_else(|e| panic!("{e}"))

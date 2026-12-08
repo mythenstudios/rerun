@@ -83,7 +83,11 @@ mod store;
 mod uninstall;
 mod write;
 
-pub use advanced::{AdvancedStart, AdvancedView, Bitness, cpu_topology, rule_view, thread_steps};
+pub use advanced::{
+    AdvancedStart, AdvancedView, Bitness, BlockKind, CoreKind, CpuMapView, Layout, MapBlock,
+    MapCore, MapGroup, MapThread, ThreadLock, cpu_map, cpu_topology, pick_view, rule_view,
+    thread_steps,
+};
 pub(crate) use game::with_topo;
 pub use game::{
     Fix, Found, GameCache, GameRefusal, GameView, IssueView, Lookup, MatchView, Matched,
@@ -135,6 +139,9 @@ pub use write::{
 // ADR 0029: the step file is a test feature (`step-file`), never in a release build.
 #[cfg(any(test, feature = "step-file"))]
 pub use write::{StepsRefusal, plan_steps};
+// The topology a plan with a hand pick needs (ADR 0033), for the tests of `topo`.
+#[cfg(test)]
+pub(crate) use write::pick_topology;
 
 /// What a job runs against.
 #[derive(Clone, Copy)]

@@ -113,6 +113,7 @@ fn try_plan(env: &Env, steps: &[Step]) -> Result<PlanHash, plan::PlanError> {
             reg: crate::policy::registry::RegPolicy.reader(&env.sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     )?;
     plan::store(&a, &p.encode()?)

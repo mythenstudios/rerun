@@ -1097,12 +1097,14 @@ pub enum EngineError {
         /// The step kind of the part.
         step: StepKind,
     },
-    /// The live launch profile holds a hand pick of processors (ADR 0033) and the plan would
-    /// keep it: this version plans no pick and never keeps one as if it were a rule (slice
-    /// K-2 adds keeping it, checked against the layout). A new rule replaces it instead.
+    /// The live launch profile holds a hand pick of processors (ADR 0033) the plan would keep,
+    /// and it does not hold on this PC now: made on another processor layout, or the processors
+    /// cannot be read (P5-OE S1: a kept part is checked as if new). A new rule or pick replaces
+    /// it instead.
     #[error(
-        "the launch profile of transaction {txn} holds your own pick of processors, which this \
-         version cannot keep; set a CPU rule, or undo {txn} first"
+        "the launch profile of transaction {txn} holds your own pick of processors, which no \
+         longer matches the processor layout of this PC (or the processors cannot be read); \
+         pick the processors again, or undo {txn} first"
     )]
     KeptPick {
         /// The transaction.
@@ -1426,23 +1428,32 @@ struct Part<T> {
     from: PartFrom,
 }
 
-/// The rule part: method, CPU rule, priority.
+/// The rule part: method, CPU rule or hand pick of processors (ADR 0033), priority.
 struct RulePart {
     method: MethodSpec,
     cpu: Option<prim::CpuRuleSpec>,
     priority: Option<prim::PrioritySpec>,
+    /// A hand pick (only the user's own settings, or kept from a live profile); never with
+    /// `cpu`.
+    pick: Option<prim::CpuPickSpec>,
 }
 
 impl RulePart {
     /// Whether `other` writes the same rule into the profile: the method, the priority and the
-    /// CPU rule as the planner builds it (a spec that does not build is never the same).
+    /// CPU rule as the planner builds it, or the pick's group, mask, mode and layout (a spec
+    /// that does not build is never the same).
     fn same_as(&self, other: &Self) -> bool {
         let cpu = match (&self.cpu, &other.cpu) {
             (None, None) => true,
             (Some(a), Some(b)) => matches!((a.rule(), b.rule()), (Ok(x), Ok(y)) if x == y),
             _ => false,
         };
-        self.method == other.method && self.priority == other.priority && cpu
+        let pick = match (&self.pick, &other.pick) {
+            (None, None) => true,
+            (Some(a), Some(b)) => matches!((a.pick(), b.pick()), (Ok(x), Ok(y)) if x == y),
+            _ => false,
+        };
+        self.method == other.method && self.priority == other.priority && cpu && pick
     }
 }
 
@@ -1777,6 +1788,7 @@ pub fn plan(
                             method: lp.method,
                             cpu: Some(*cpu),
                             priority: topo.launch.as_ref().and_then(|l| l.priority),
+                            pick: None,
                         },
                         from: PartFrom::Fix(p.clone()),
                     });
@@ -1786,6 +1798,7 @@ pub fn plan(
                         start: lp.start.clone(),
                         cpu: Some(*cpu),
                         priority: topo.launch.as_ref().and_then(|l| l.priority),
+                        pick: None,
                         run: None,
                         args: Vec::new(),
                     }));
@@ -1905,6 +1918,7 @@ pub fn plan(
                     method,
                     cpu: ml.cpu,
                     priority: ml.priority,
+                    pick: ml.pick.clone(),
                 },
                 from: PartFrom::Manual,
             });
@@ -1938,6 +1952,7 @@ pub fn plan(
             args: new_args,
             kept,
             kept_run,
+            cpu: ctx.cpu,
         },
         facts.game,
         &mut warnings,
@@ -2156,6 +2171,8 @@ struct Composing<'l> {
     kept: Option<&'l crate::exec::LiveProfile>,
     /// Its `run`, resolved to a matched entry (only when no value sets `run`).
     kept_run: Option<Part<usize>>,
+    /// The topology the front end read ([`PlanCtx::cpu`]), for a kept hand pick (ADR 0033).
+    cpu: Option<&'l Result<rerun_proto::cpu::CpuTopology, String>>,
 }
 
 /// The one launch profile of a plan (ADR 0032 amendment P5-OE, "Carry-over"): `None` when the
@@ -2174,25 +2191,9 @@ fn compose_launch(
         return Ok(None);
     }
     let lp = launch.as_ref().map_err(|p| EngineError::Launch(*p))?;
-    // ADR 0033, until slice K-2: a live hand pick is never kept as a rule part. A new rule part
-    // replaces it (the warning as for any live rule part; the revert restores its bytes); a
-    // plan that would keep it is refused.
-    if let Some(k) = c
-        .kept
-        .filter(|k| matches!(k.profile.cpu, Some(CpuLimit::Pick(_))))
-    {
-        if c.rule.is_none() {
-            return Err(EngineError::KeptPick { txn: k.txn });
-        }
-        warnings.push(Warning::ReplacesRule { txn: k.txn });
-    }
     let kept_rule = c
         .kept
-        .filter(|k| match &k.profile.cpu {
-            Some(CpuLimit::Pick(_)) => false,
-            Some(CpuLimit::Rule(_)) => true,
-            None => k.profile.priority.is_some(),
-        })
+        .filter(|k| k.profile.cpu.is_some() || k.profile.priority.is_some())
         .map(|k| Part {
             value: RulePart {
                 method: MethodSpec::of_method(k.profile.method),
@@ -2203,6 +2204,10 @@ fn compose_launch(
                     .and_then(CpuLimit::rule)
                     .map(prim::CpuRuleSpec::of_rule),
                 priority: k.profile.priority.map(prim::PrioritySpec::of_priority),
+                pick: match &k.profile.cpu {
+                    Some(CpuLimit::Pick(p)) => Some(prim::CpuPickSpec::of_pick(p)),
+                    _ => None,
+                },
             },
             from: PartFrom::Kept(k.txn),
         });
@@ -2228,6 +2233,25 @@ fn compose_launch(
         warnings.push(Warning::ReplacesRule { txn: *txn });
     }
     let rule = c.rule.or(kept_rule);
+    // ADR 0033 (P5-OE S1, every part as if new): a kept hand pick holds only on the layout it
+    // was made on; on another one (or without a readable topology) the plan is refused with the
+    // transaction to undo, before the planner's own words. A pick of this plan is the
+    // planner's alone.
+    if let Some(Part {
+        value: RulePart { pick: Some(p), .. },
+        from: PartFrom::Kept(txn),
+    }) = &rule
+    {
+        let holds = match (c.cpu, p.pick()) {
+            (Some(Ok(t)), Ok(p)) => {
+                rerun_proto::cpu::pick::layout(t).is_ok_and(|now| now == p.layout)
+            }
+            _ => false,
+        };
+        if !holds {
+            return Err(EngineError::KeptPick { txn: *txn });
+        }
+    }
     let run = c.run.or(c.kept_run);
     let args = c.args.or(kept_args);
     // S1: a kept part is checked by the anti-cheat rule as if it were new.
@@ -2274,6 +2298,7 @@ fn compose_launch(
         start: lp.start.clone(),
         cpu: rule.as_ref().and_then(|r| r.value.cpu),
         priority: rule.as_ref().and_then(|r| r.value.priority),
+        pick: rule.as_ref().and_then(|r| r.value.pick.clone()),
         run: run_path.clone(),
         args: args.as_ref().map(|a| a.value.clone()).unwrap_or_default(),
     };
@@ -2431,6 +2456,8 @@ mod manual_tests;
 mod option_tests;
 #[cfg(test)]
 mod own_tests;
+#[cfg(test)]
+mod pick_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -98,6 +98,7 @@ pub(crate) fn try_plan_ud(env: &Env, steps: &[Step]) -> Result<PlanHash, PlanErr
             reg: RegPolicy.reader(&env.sys),
             app_path: None,
             user_data: Some(&u),
+            cpu: None,
         },
     )?;
     plan::store(&a, &p.encode()?)
@@ -413,6 +414,7 @@ fn r_u9_the_planner() {
         reg: RegPolicy.reader(&env.sys),
         app_path: None,
         user_data: None,
+        cpu: None,
     };
     let e = crate::prim::plan(&[ud_three()], &ctx)
         .unwrap_err()

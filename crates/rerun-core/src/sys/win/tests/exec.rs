@@ -101,6 +101,7 @@ impl Win {
                     reg: crate::policy::registry::RegPolicy.reader(&self.sys),
                     app_path: None,
                     user_data: None,
+                    cpu: None,
                 },
             )
             .unwrap_or_else(|e| panic!("{e}"));
@@ -142,6 +143,7 @@ impl Win {
                     reg: crate::policy::registry::RegPolicy.reader(&self.sys),
                     app_path: None,
                     user_data: None,
+                    cpu: None,
                 },
             )
             .unwrap_or_else(|e| panic!("{e}"));
@@ -832,6 +834,7 @@ impl WinSteam {
                     reg: crate::policy::registry::RegPolicy.reader(&w.sys),
                     app_path: None,
                     user_data: None,
+                    cpu: None,
                 },
             )
             .unwrap_or_else(|e| panic!("{e}"));

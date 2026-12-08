@@ -9,12 +9,14 @@ use clap::{Parser, Subcommand};
 use rerun_core::escape;
 
 use rerun_core::catalog::model::Id;
+use rerun_core::flow::Layout;
 use rerun_core::journal::TxnId;
 use rerun_core::path::RelPath;
 use rerun_core::plan::{Choice, Manual, ManualExe, ManualLaunch, ManualMethod, Pick, PlanHash};
 use rerun_core::policy::registry::TokenName;
 use rerun_core::prim::{
-    CpuRuleSpec, ExcludeFirstSpec, MAX_THREADS, ModeSpec, PreferL3Spec, PreferSpec, PrioritySpec,
+    CpuPickSpec, CpuRuleSpec, ExcludeFirstSpec, LayoutText, MAX_THREADS, ModeSpec, PreferL3Spec,
+    PreferSpec, PrioritySpec,
 };
 
 use crate::messages::Message;
@@ -35,7 +37,12 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// The system profile: GPU, CPU topology, OS build and the facts Topo conditions see.
-    System,
+    System {
+        /// The map of the processors instead: groups, cache groups, cores with their logical
+        /// processors and kinds, and the processor layout a pick with --cpus is bound to.
+        #[arg(long)]
+        cpus: bool,
+    },
     /// Steam games with their main executable, architecture and graphics API.
     Scan {
         /// Only these Steam app IDs.
@@ -63,8 +70,17 @@ pub enum Command {
         /// Your own CPU rule as <field>=<value>,...: max_threads=1..1024, smt=true|false,
         /// single_l3=true|false, prefer=performance|any, prefer_l3=largest,
         /// exclude_first=thread|core, mode=hard|soft.
-        #[arg(long, value_parser = cpu_arg)]
+        #[arg(long, value_parser = cpu_arg, conflicts_with = "cpus")]
         cpu: Option<CpuRuleSpec>,
+        /// Your own pick of logical processors instead of a CPU rule, as [<group>:]<list>: the
+        /// numbers of `rerun system --cpus`, e.g. 2-15, 0,2,4-7 or 1:0-63 for group 1 (default
+        /// group 0). Bound to this PC's processor layout: after any change of the processors
+        /// the game starts without it and the pick has to be made again.
+        #[arg(long, value_parser = cpus_arg)]
+        cpus: Option<CpusArg>,
+        /// How your own pick applies: hard (default) or soft.
+        #[arg(long, value_parser = cpu_mode_arg, requires = "cpus")]
+        cpu_mode: Option<ModeSpec>,
         /// Your own priority: normal, above_normal or high.
         #[arg(long, value_parser = priority_arg)]
         priority: Option<PrioritySpec>,
@@ -364,6 +380,82 @@ pub(crate) fn cpu_arg(s: &str) -> Result<CpuRuleSpec, String> {
     Ok(r)
 }
 
+/// `--cpus [<group>:]<list>` (ADR 0033): a processor group (canonical decimal, default 0) and a
+/// list of indices and ranges below 64 (`2-15`, `0,2,4-7`), each processor once. The form is
+/// checked here, before any system access; whether the processors exist is the planner's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CpusArg {
+    /// The processor group.
+    pub group: u16,
+    /// The indices, ascending, each once.
+    pub processors: Vec<u8>,
+}
+
+impl CpusArg {
+    /// The pick of these processors with `mode`, bound to `layout` (this PC's, read by the
+    /// caller).
+    pub fn spec(&self, mode: Option<ModeSpec>, layout: Layout) -> CpuPickSpec {
+        CpuPickSpec {
+            group: self.group,
+            processors: self.processors.clone(),
+            mode,
+            layout: LayoutText(layout),
+        }
+    }
+}
+
+/// A canonical decimal number: digits only, no leading zero (except `0`).
+fn canonical<T: std::str::FromStr>(s: &str) -> Option<T> {
+    let canonical =
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && (s == "0" || !s.starts_with('0'));
+    canonical.then(|| s.parse().ok()).flatten()
+}
+
+pub(crate) fn cpus_arg(s: &str) -> Result<CpusArg, String> {
+    let bad = || {
+        "not [<group>:]<list> of processor numbers below 64 and ranges a-b (e.g. 2-15, \
+         0,2,4-7 or 1:0-63)"
+            .to_owned()
+    };
+    let (group, list) = match s.split_once(':') {
+        Some((g, l)) => (canonical::<u16>(g).ok_or_else(bad)?, l),
+        None => (0, s),
+    };
+    let mut mask = 0u64;
+    for item in list.split(',') {
+        let (a, b) = match item.split_once('-') {
+            Some((a, b)) => (a, b),
+            None => (item, item),
+        };
+        let (a, b) = (
+            canonical::<u8>(a).ok_or_else(bad)?,
+            canonical::<u8>(b).ok_or_else(bad)?,
+        );
+        if a > b || b >= 64 {
+            return Err(bad());
+        }
+        for i in a..=b {
+            if mask & (1u64 << i) != 0 {
+                return Err("a processor is named twice".to_owned());
+            }
+            mask |= 1u64 << i;
+        }
+    }
+    Ok(CpusArg {
+        group,
+        processors: (0..64u8).filter(|i| mask & (1u64 << i) != 0).collect(),
+    })
+}
+
+/// `--cpu-mode`: `hard` or `soft`.
+fn cpu_mode_arg(s: &str) -> Result<ModeSpec, String> {
+    match s {
+        "hard" => Ok(ModeSpec::Hard),
+        "soft" => Ok(ModeSpec::Soft),
+        _ => Err("not a mode (hard or soft)".to_owned()),
+    }
+}
+
 /// `--layer`: a token of the form `[A-Z0-9_]` (the allowlist is `Manual::check`'s).
 fn layer_arg(s: &str) -> Result<TokenName, String> {
     TokenName::parse(s).map_err(|_| "not a compatibility flag (A-Z, 0-9 and _)".to_owned())
@@ -383,6 +475,8 @@ pub struct ManualFlags {
     pub cpu: Option<CpuRuleSpec>,
     /// `--priority`.
     pub priority: Option<PrioritySpec>,
+    /// `--cpus` with `--cpu-mode`, bound to this PC's layout by the caller.
+    pub pick: Option<CpuPickSpec>,
     /// `--layer`.
     pub layers: Vec<TokenName>,
     /// `--exe`.
@@ -399,12 +493,14 @@ impl ManualFlags {
         let launch = (self.method.is_some()
             || self.start.is_some()
             || self.cpu.is_some()
+            || self.pick.is_some()
             || self.priority.is_some())
         .then_some(ManualLaunch {
             method: self.method,
             start: self.start,
             cpu: self.cpu,
             priority: self.priority,
+            pick: self.pick,
         });
         let exe = self.exe.map(|main_exe| ManualExe { main_exe });
         (launch.is_some() || !self.layers.is_empty() || exe.is_some()).then_some(Manual {
@@ -541,6 +637,46 @@ mod tests {
             "{evil}"
         );
         assert!(text(&["rerun", "nope"]).starts_with("rerun: unknown command: nope\n"));
+    }
+
+    /// C-TE22 (ADR 0033): `--cpus` by form, before any system access.
+    #[test]
+    fn cpus_are_checked_by_form() {
+        use super::{CpusArg, cpus_arg};
+        let ok = |s: &str| cpus_arg(s).unwrap_or_else(|e| panic!("{s}: {e}"));
+        let range = |a: u8, b: u8| (a..=b).collect::<Vec<u8>>();
+        assert_eq!(
+            ok("2-15"),
+            CpusArg {
+                group: 0,
+                processors: range(2, 15)
+            }
+        );
+        assert_eq!(ok("0,2,4-7").processors, [0, 2, 4, 5, 6, 7]);
+        assert_eq!(ok("7,0").processors, [0, 7]);
+        assert_eq!(
+            ok("1:0-63"),
+            CpusArg {
+                group: 1,
+                processors: range(0, 63)
+            }
+        );
+        assert_eq!(ok("65535:63").group, 65535);
+        assert_eq!(ok("5-5").processors, [5]);
+        for bad in [
+            "", ",", "2-", "-2", "15-2", "64", "0-64", "02", "1:", ":1", "01:2", "65536:0", "+1",
+            "1 ", "a", "1:2:3", "2--3", "0x2",
+        ] {
+            assert!(cpus_arg(bad).is_err(), "[{bad}]");
+        }
+        assert_eq!(cpus_arg("0-3,3").unwrap_err(), "a processor is named twice");
+        // --cpus excludes --cpu; --cpu-mode needs --cpus.
+        let parse =
+            |args: &[&str]| Cli::try_parse_from([&["rerun", "plan", "220"][..], args].concat());
+        assert!(parse(&["--cpus", "2-15", "--cpu-mode", "soft"]).is_ok());
+        assert!(parse(&["--cpus", "2-15", "--cpu", "max_threads=4"]).is_err());
+        assert!(parse(&["--cpu-mode", "soft"]).is_err());
+        assert!(parse(&["--cpus", "2-15", "--cpu-mode", "auto"]).is_err());
     }
 
     #[test]

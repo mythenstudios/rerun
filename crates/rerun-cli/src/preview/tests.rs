@@ -370,6 +370,7 @@ fn view(
             selection,
             groups,
             x86_capped,
+            low_power: 0,
         },
         option: OptionText::InstallUnknown,
         shim: None,

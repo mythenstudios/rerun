@@ -78,6 +78,7 @@ pub(crate) fn plan_for(
             reg: RegPolicy.reader(&env.sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     )
     .unwrap_or_else(|e| panic!("{e}"));

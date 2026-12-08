@@ -311,6 +311,7 @@ impl Sb {
                     reg: crate::policy::registry::RegPolicy.reader(&self.sys),
                     app_path: None,
                     user_data: None,
+                    cpu: None,
                 },
             )
             .map_err(|e| e.to_string())?;
@@ -1975,6 +1976,7 @@ fn sandbox_sb_u1_ini_set_in_the_real_documents() {
                     reg: crate::policy::registry::RegPolicy.reader(&w.sys),
                     app_path: None,
                     user_data: Some(&u),
+                    cpu: None,
                 },
             )
             .map_err(|e| e.to_string())?;

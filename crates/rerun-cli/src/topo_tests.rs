@@ -1374,7 +1374,10 @@ fn c_te20_own_settings_by_flags() {
     }
     // The form, before any system access (the check the app's input goes through too).
     for (args, why) in [
-        (&["--method", "watch"][..], "need a CPU rule or a priority"),
+        (
+            &["--method", "watch"][..],
+            "need a CPU rule, a pick of processors or a priority",
+        ),
         (
             &["--layer", "ZZ_NOT_LISTED"][..],
             "not a compatibility flag Rerun sets",
@@ -1387,7 +1390,7 @@ fn c_te20_own_settings_by_flags() {
         (&["--cpu", "smt=true"][..], "restricts nothing"),
         (
             &["--start", "game.exe"][..],
-            "need a CPU rule or a priority",
+            "need a CPU rule, a pick of processors or a priority",
         ),
     ] {
         let r = expect(
@@ -1647,4 +1650,104 @@ fn c_te21_own_settings_without_a_topo() {
         "{}",
         r.stdout
     );
+}
+
+/// C-TE22 (ADR 0033, P5-CPUMAP K-2): your own pick of processors with `--cpus`. The dry run
+/// shows the profile with `cpu=pick` bound to this PC's layout (the 5950X of the fake), the
+/// selection here and the binding; apply and revert bring everything back; the planner refuses
+/// a pick it cannot bind, the form is a usage error before any system access.
+#[test]
+fn c_te22_own_pick_of_processors() {
+    let sys = sys();
+    let r = expect(
+        &sys,
+        &["plan", "220", "--cpus", "2-15", "--dry-run"],
+        Answer::No,
+        Exit::Report,
+    );
+    for line in [
+        "\nyour own settings (Advanced, not checked by a Topo): method direct (the Topo's), cpus \
+         2-15 (mode hard, only on processor layout 991dd876c95e1653)\n",
+        "\n  cpu rule and priority, from Advanced (your own setting, not checked)\n",
+        " cpu your own pick of processors 2-15 of group 0, mode hard, only on processor layout \
+         991dd876c95e1653\n",
+        "\n  your own pick holds only on this processor layout (991dd876c95e1653); after any \
+         change of the processors (another CPU, SMT or cores switched in the firmware) \
+         rerun-launch starts the game without it and it has to be made again\n",
+    ] {
+        assert!(r.stdout.contains(line), "{line}\n{}", r.stdout);
+    }
+    assert!(r.stdout.contains("14 of 32"), "{}", r.stdout);
+    assert_eq!(plans(&sys), 0, "a dry run stores nothing");
+    // Stored, applied, reverted: back to before.
+    let profiles = format!(r"{RERUN}\profiles");
+    let before = crate::tests::snap_dirs(&sys, &[G]);
+    let p = expect(
+        &sys,
+        &["plan", "220", "--cpus", "2-15"],
+        Answer::No,
+        Exit::Report,
+    );
+    let h = crate::tests::hash_of(&p);
+    let t = crate::tests::txn_of(&expect(
+        &sys,
+        &["apply", h.as_str(), "--yes"],
+        Answer::No,
+        Exit::Report,
+    ));
+    let applied = crate::tests::snap_dirs(&sys, &[&profiles]);
+    expect(
+        &sys,
+        &["revert", t.as_str(), "--yes"],
+        Answer::No,
+        Exit::Report,
+    );
+    crate::tests::same(&before, &crate::tests::snap_dirs(&sys, &[G]));
+    assert!(
+        crate::tests::snap_dirs(&sys, &[&profiles]) != applied,
+        "the profile is removed again"
+    );
+    // The planner refuses what it cannot bind to this PC.
+    for (args, why) in [
+        (
+            &["--cpus", "1:0-63"][..],
+            "processor group 1 does not exist on this PC (its groups: 0)",
+        ),
+        (
+            &["--cpus", "30-40"][..],
+            "processors 32-40 of group 0 do not exist on this PC",
+        ),
+        (&["--cpus", "0-31"][..], "limits nothing"),
+        // F5: Steam starts the launcher, CPU Sets would reach only it.
+        (
+            &["--cpus", "2-15", "--cpu-mode", "soft"][..],
+            "CPU Sets (mode soft) reach only the started program",
+        ),
+    ] {
+        let r = expect(
+            &sys,
+            &[&["plan", "220"][..], args, &["--dry-run"]].concat(),
+            Answer::No,
+            Exit::Refused,
+        );
+        assert!(r.stderr.contains(why), "{}: {}", args.join(" "), r.stderr);
+    }
+    // The form and the flags: usage errors of the parser, before any system access.
+    for args in [
+        &["--cpus", "2-15", "--cpu", "max_threads=4"][..],
+        &["--cpu-mode", "soft"][..],
+        &["--cpus", "64"][..],
+        &["--cpus", "3-2"][..],
+        &["--cpus", "0-3,2"][..],
+    ] {
+        assert!(
+            <crate::cli::Cli as clap::Parser>::try_parse_from(
+                [&["rerun", "plan", "220"][..], args, &["--dry-run"]].concat()
+            )
+            .is_err(),
+            "{}",
+            args.join(" ")
+        );
+    }
+    assert_eq!(plans(&sys), 1, "only the plan applied above is stored");
 }

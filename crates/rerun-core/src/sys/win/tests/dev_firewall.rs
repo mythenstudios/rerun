@@ -184,6 +184,7 @@ fn dev_helper_firewall_round_trip() {
             reg: RegPolicy.reader(&sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     )
     .unwrap();

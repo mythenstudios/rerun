@@ -332,6 +332,7 @@ pub fn plan_manual(
                 method,
                 cpu: ml.cpu,
                 priority: ml.priority,
+                pick: ml.pick.clone(),
             },
             from: PartFrom::Manual,
         });
@@ -356,6 +357,7 @@ pub fn plan_manual(
             args: None,
             kept,
             kept_run,
+            cpu: ctx.cpu,
         },
         &game,
         &mut warnings,

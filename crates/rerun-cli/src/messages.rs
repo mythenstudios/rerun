@@ -262,6 +262,51 @@ pub enum Message<'a> {
         classes: usize,
     },
 
+    // ---------- rerun system --cpus (ADR 0033) ----------
+    /// The heading of the processor map.
+    CpuMapHeading,
+    /// The fingerprint of the processor layout a pick is bound to.
+    CpuMapLayout {
+        /// 16 hex digits.
+        layout: String,
+    },
+    /// One processor group.
+    CpuMapGroup {
+        /// The group.
+        group: u16,
+        /// Its logical processors as `--cpus` takes them.
+        processors: String,
+    },
+    /// One cache group of a processor group.
+    CpuMapBlock {
+        /// Its number.
+        llc: u32,
+        /// Its cache level.
+        level: u8,
+        /// Its size in bytes.
+        size: u64,
+        /// The largest cache of the group while others are smaller.
+        largest: bool,
+        /// LP E-cores.
+        low_power: bool,
+    },
+    /// One core with its logical processors.
+    CpuMapCore {
+        /// Its number.
+        core: u32,
+        /// `P-core`, `E-core`, `LP E-core` on a hybrid PC.
+        kind: Option<&'static str>,
+        /// Its logical processors as `--cpus` takes them.
+        threads: String,
+    },
+    /// A group has logical processors with an index of 32 or above.
+    CpuMapX86,
+    /// A pick with `--cpus` needs the processor layout, which cannot be read.
+    PickNoLayout {
+        /// Why (escaped).
+        why: Shown<'a>,
+    },
+
     // ---------- rerun system: OS ----------
     /// The Windows build.
     OsBuild {
@@ -762,6 +807,54 @@ impl fmt::Display for Message<'_> {
                 "  hybrid: {} ({})",
                 yes_no(*hybrid),
                 Count(*classes, "efficiency class", "efficiency classes")
+            ),
+
+            Self::CpuMapHeading => f.write_str(
+                "processor map (the numbers of rerun plan <app-id> --cpus; your own pick holds only on this processor layout):",
+            ),
+            Self::CpuMapLayout { layout } => write!(f, "  processor layout {layout}"),
+            Self::CpuMapGroup { group: 0, processors } => {
+                write!(f, "  group 0: logical processors {processors}")
+            }
+            Self::CpuMapGroup { group, processors } => write!(
+                f,
+                "  group {group}: logical processors {processors} (pick them with --cpus {group}:<list>)"
+            ),
+            Self::CpuMapBlock {
+                llc,
+                level,
+                size,
+                largest,
+                low_power,
+            } => {
+                write!(f, "    cache group {llc} (L{level}, {}", Size(*size))?;
+                if *largest {
+                    f.write_str(", the largest cache")?;
+                }
+                f.write_str(")")?;
+                if *low_power {
+                    f.write_str(
+                        ", power-saving cores (LP E-cores): no rule selects them, your own pick may",
+                    )?;
+                }
+                f.write_str(":")
+            }
+            Self::CpuMapCore {
+                core,
+                kind: Some(kind),
+                threads,
+            } => write!(f, "      core {core} ({kind}): {threads}"),
+            Self::CpuMapCore {
+                core,
+                kind: None,
+                threads,
+            } => write!(f, "      core {core}: {threads}"),
+            Self::CpuMapX86 => f.write_str(
+                "  a 32-bit game can use logical processors 0 to 31 of a group only",
+            ),
+            Self::PickNoLayout { why } => write!(
+                f,
+                "rerun: your own pick of processors needs the processor layout of this PC, which cannot be read: {why}"
             ),
 
             Self::OsBuild { build, ubr } => match ubr {

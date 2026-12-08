@@ -249,6 +249,33 @@ fn a_narrowed_affinity_is_explained_not_an_error() {
     );
 }
 
+/// C-TE22 (ADR 0033): `layout_changed` says what happened and what to do, with either method.
+#[test]
+fn layout_changed_has_its_line() {
+    let mut watch = entry(0x02, skipped(SkipReason::LayoutChanged, None));
+    if let Ok(r) = &mut watch.result {
+        r.method = Some(rerun_core::prim::launch_method::ProfileMethod::Watch);
+    }
+    let r = LaunchResults {
+        entries: vec![entry(0x01, skipped(SkipReason::LayoutChanged, None)), watch],
+        other: 0,
+    };
+    let why = "your own pick of processors no longer matches the processor layout of this PC \
+               (another CPU, or SMT or cores switched in the firmware); pick the processors \
+               again (rerun system --cpus, rerun plan <app-id> --cpus …)";
+    assert_eq!(
+        shown(&launch_lines(&Ok(Some(r)), &[])),
+        format!(
+            "\nlast start per launch profile (rerun-launch):\n  {}, 2025-11-08 11:06:40 UTC: \
+             rule_skipped: layout_changed, {why}; the game started unchanged\n  {}, 2025-11-08 \
+             11:06:40 UTC: rule_skipped: layout_changed, {why}; Steam's command started \
+             unchanged\n",
+            id(1),
+            id(2)
+        )
+    );
+}
+
 fn skipped(reason: SkipReason, restore: Option<u32>) -> Outcome {
     Outcome::Skipped {
         reason,

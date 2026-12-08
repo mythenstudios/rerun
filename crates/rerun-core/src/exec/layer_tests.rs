@@ -167,6 +167,7 @@ fn try_plan(env: &Env, steps: &[Step]) -> Result<PlanHash, plan::PlanError> {
             reg: crate::policy::registry::RegPolicy.reader(&env.sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     )?;
     store(&a, &p.encode()?)
@@ -706,6 +707,7 @@ fn good_plan(env: &Env, g: &crate::policy::root::GameDir<'_>) -> Plan {
             reg: crate::policy::registry::RegPolicy.reader(&env.sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     )
     .unwrap()

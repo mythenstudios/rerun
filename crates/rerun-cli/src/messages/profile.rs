@@ -101,6 +101,21 @@ pub enum ProfileMsg<'a> {
     },
     /// No CPU rule (priority only).
     MachineNoRule,
+    /// The hand pick was made on another processor layout (ADR 0033).
+    MachineLayoutChanged,
+    /// The hand pick names a processor this computer's group lacks, or one a 32-bit game cannot
+    /// use (a hand-edited profile).
+    MachinePickMissing,
+    /// The hand pick holds LP E-cores (D2 b: allowed, noted).
+    LowPower {
+        /// How many of its logical processors.
+        n: u16,
+    },
+    /// A hand pick is bound to the layout it was made on.
+    PickBound {
+        /// The layout (16 hex digits).
+        layout: String,
+    },
     /// More than one processor group and a hard rule.
     MultiGroup,
     /// A 32-bit game on a group of more than 32 logical processors.
@@ -294,6 +309,22 @@ impl fmt::Display for ProfileMsg<'_> {
                 step(*after)
             ),
             Self::MachineNoRule => f.write_str("  no CPU rule (priority only)"),
+            Self::MachineLayoutChanged => f.write_str(
+                "  your own pick of processors does not match the processor layout of this computer: rerun-launch starts the game without it (layout_changed); pick the processors again",
+            ),
+            Self::MachinePickMissing => f.write_str(
+                "  your own pick names a processor this computer's group does not have (or one a 32-bit game cannot use): rerun-launch starts the game unchanged (selection_empty)",
+            ),
+            Self::LowPower { n } => write!(
+                f,
+                "  note: {} of your own pick {} on power-saving cores (LP E-cores), which no rule gives a game",
+                super::Count(usize::from(*n), "logical processor", "logical processors"),
+                if *n == 1 { "is" } else { "are" }
+            ),
+            Self::PickBound { layout } => write!(
+                f,
+                "  your own pick holds only on this processor layout ({layout}); after any change of the processors (another CPU, SMT or cores switched in the firmware) rerun-launch starts the game without it and it has to be made again"
+            ),
             Self::MultiGroup => f.write_str(
                 "  hint: this computer has more than one processor group; a hard rule may start the game unchanged here (ADR 0022, multi-group case unmeasured)",
             ),

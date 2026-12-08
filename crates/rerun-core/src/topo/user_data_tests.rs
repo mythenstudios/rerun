@@ -110,6 +110,7 @@ fn plan_with(
         reg: RegPolicy.reader(sys),
         app_path: None,
         user_data: u.as_ref(),
+        cpu: None,
     };
     plan(
         &INDEX,

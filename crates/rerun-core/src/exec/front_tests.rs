@@ -328,6 +328,7 @@ fn s6_planning_without_rerun_s_folder() {
         reg: RegPolicy.reader(&env.sys),
         app_path: None,
         user_data: None,
+        cpu: None,
     };
     let app0 = snap_app(&env.sys);
     let e = plan(&[Step::FileInstall(t1_spec())], &ctx).unwrap_err();

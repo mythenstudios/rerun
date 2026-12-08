@@ -605,6 +605,7 @@ fn ho_the_slot_stays_with_the_holder() {
             reg: crate::policy::registry::RegPolicy.reader(&env.sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     )
     .unwrap_err()

@@ -78,6 +78,7 @@ fn plan_on(sys: &FakeSystem, c: Option<&Candidates>, m: &Manual) -> Result<TopoP
         reg: RegPolicy.reader(sys),
         app_path: None,
         user_data: None,
+        cpu: None,
     };
     let live = crate::exec::live_state(&a, Some(APP), g.id()).map_err(EngineError::Live)?;
     plan_manual(&c, m, &live, &ctx)

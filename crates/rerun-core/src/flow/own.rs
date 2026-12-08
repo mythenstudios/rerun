@@ -255,6 +255,8 @@ pub fn plan_own(g: &Guarded<'_>, app_id: u32, m: &Manual) -> Result<OwnLookup, G
         );
         let planned = (|| {
             let live = live.map_err(|e| PlanRefusal::Engine(Box::new(EngineError::Live(e))))?;
+            // ADR 0033: the processors only when a hand pick is planned or kept.
+            let cpu = super::write::pick_topology(sys, Some(m), &live);
             let ctx = PlanCtx {
                 game,
                 app: g.app(),
@@ -263,6 +265,7 @@ pub fn plan_own(g: &Guarded<'_>, app_id: u32, m: &Manual) -> Result<OwnLookup, G
                 reg: RegPolicy.reader(sys),
                 app_path: app_path.as_ref(),
                 user_data: None,
+                cpu: cpu.as_ref(),
             };
             let tp = topo::plan_manual(&candidates, m, &live, &ctx)
                 .map_err(|e| PlanRefusal::Engine(Box::new(e)))?;

@@ -88,6 +88,7 @@ pub(crate) fn plan_steps(
             reg: RegPolicy.reader(sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     )
 }

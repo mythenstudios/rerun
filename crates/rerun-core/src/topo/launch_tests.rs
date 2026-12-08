@@ -166,6 +166,7 @@ pub(super) fn plan_with(
         reg: RegPolicy.reader(sys),
         app_path: None,
         user_data: None,
+        cpu: None,
     };
     let prof = hw::read(
         &FakeSystem::builder().build().unwrap(),
@@ -637,6 +638,7 @@ fn lo9_conflicts_of_the_parts() {
                 priority: None,
                 run: None,
                 args: Vec::new(),
+                pick: None,
             })],
             &PlanCtx {
                 game: &g,
@@ -646,6 +648,7 @@ fn lo9_conflicts_of_the_parts() {
                 reg: RegPolicy.reader(&env.sys),
                 app_path: None,
                 user_data: None,
+                cpu: None,
             },
         )
         .unwrap();
@@ -749,6 +752,7 @@ fn step_rule(env: &Env) -> PlanHash {
             priority: None,
             run: None,
             args: Vec::new(),
+            pick: None,
         })],
         &PlanCtx {
             game: &g,
@@ -758,6 +762,7 @@ fn step_rule(env: &Env) -> PlanHash {
             reg: RegPolicy.reader(&env.sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     )
     .unwrap();
@@ -1068,11 +1073,11 @@ fn lo16_replaces_rule_is_said_only_for_a_different_rule() {
     assert!(replaces(&tp), "{:?}", tp.warnings);
 }
 
-// ---------- LO17 (P5-CPUMAP, K-1): a live hand pick is never kept as a rule ----------
+// ---------- LO17 (P5-CPUMAP): a live hand pick is never kept as a rule ----------
 
-/// Applies `cores/limit` with its profile rewritten to a hand pick of CPU 2 to 15 (ADR 0033):
-/// core plans no pick before slice K-2, so the live profile is made by hand; the journal holds
-/// the pick's bytes like any profile's.
+/// Applies `cores/limit` with its profile rewritten to a hand pick of CPU 2 to 15 (ADR 0033): a
+/// live profile made by hand (the planned path is `pick_tests`); the journal holds the pick's
+/// bytes like any profile's.
 fn apply_pick(env: &Env, t: &Topo) -> TxnId {
     use rerun_proto::cpu::pick::{CpuPick, Layout};
     use rerun_proto::cpu::rule::{CpuLimit, Mode};

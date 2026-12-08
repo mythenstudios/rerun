@@ -12,10 +12,16 @@
 //!   performance class).
 //! - [`cpu_topology`] and [`rule_view`]: the live readout. The topology is read once by the
 //!   caller (a session), the selection is pure and made again for every change of a field.
+//! - [`cpu_map`] and [`pick_view`] (ADR 0033, plan P5-CPUMAP): the map of this PC's processors a
+//!   hand pick is made on (one block per cache group, cores with their logical processors and
+//!   kinds), and what a pick selects here. `rerun system --cpus` draws the map as text; the
+//!   app's map follows with slice K-3.
 
-use rerun_proto::cpu::CpuTopology;
+/// The layout fingerprint of a processor layout (ADR 0033), re-exported for the front ends.
+pub use rerun_proto::cpu::pick::Layout;
 /// The bitness of a program, as the rule selection takes it (re-exported for the front ends).
 pub use rerun_proto::cpu::rule::Bitness;
+use rerun_proto::cpu::{CpuTopology, TopologyError};
 
 use crate::catalog::model::Arch;
 use crate::exec::{LiveError, LiveManual, LiveState};
@@ -24,7 +30,9 @@ use crate::journal::TxnId;
 use crate::path::RelPath;
 use crate::plan::ManualMethod;
 use crate::policy::registry::layers::LAYER_TOKENS;
-use crate::prim::{CpuRuleSpec, MachineView, MethodSpec, rule_on_this_machine};
+use crate::prim::{
+    CpuPickSpec, CpuRuleSpec, MachineView, MethodSpec, pick_on_this_machine, rule_on_this_machine,
+};
 use crate::topo::{GameFacts, LaunchProblem, method_without_start};
 
 use super::Guarded;
@@ -205,4 +213,213 @@ pub fn rule_view(
     bitness: Bitness,
 ) -> MachineView {
     rule_on_this_machine(topo.as_ref().map_err(String::as_str), rule, bitness)
+}
+
+/// What the hand pick `pick` selects on this PC for a program of `bitness` (ADR 0033; the
+/// readout, never part of the plan): `topo` as [`cpu_topology`] read it. A pick made on another
+/// layout is `MachineWhy::LayoutChanged`; LP E-cores are counted in `low_power` (D2 b: the
+/// readout notes them).
+pub fn pick_view(
+    topo: &Result<CpuTopology, String>,
+    pick: &CpuPickSpec,
+    bitness: Bitness,
+) -> MachineView {
+    pick_on_this_machine(topo.as_ref().map_err(String::as_str), pick, bitness)
+}
+
+/// The map of this PC's processors a hand pick is made on (ADR 0033, plan P5-CPUMAP §5.8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CpuMapView {
+    /// The fingerprint of the layout: a pick made on this map holds only on it.
+    pub layout: Layout,
+    /// The processor groups with processors, ascending.
+    pub groups: Vec<MapGroup>,
+    /// More than one efficiency class (P-, E- and LP E-cores are told apart).
+    pub hybrid: bool,
+}
+
+/// One processor group of the map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapGroup {
+    /// The group.
+    pub group: u16,
+    /// Its cache groups, in the order of the topology (`llc` ascending).
+    pub blocks: Vec<MapBlock>,
+}
+
+/// One cache group (last-level cache) of a processor group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapBlock {
+    /// The cache group's number (`llc`, dense from 0).
+    pub llc: u32,
+    /// Its cache level (3 for an L3).
+    pub level: u8,
+    /// Its size in bytes.
+    pub size: u64,
+    /// The largest last-level cache of the group while the others are smaller (the V-Cache CCD
+    /// of an X3D part: "largest cache"; never "V-Cache", the topology knows no dies).
+    pub largest: bool,
+    /// LP E-cores (a level below the top level of the group) or not.
+    pub kind: BlockKind,
+    /// Its cores, in the order of their first logical processor.
+    pub cores: Vec<MapCore>,
+}
+
+/// What a cache group holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockKind {
+    /// Cores games run on.
+    Normal,
+    /// LP E-cores ("power-saving cores"): no rule selects them; a hand pick may (D2 b), noted.
+    LowPower,
+}
+
+/// One physical core of the map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapCore {
+    /// The core's number (`core`, dense from 0).
+    pub core: u32,
+    /// Its kind.
+    pub kind: CoreKind,
+    /// Its logical processors, ascending.
+    pub threads: Vec<MapThread>,
+}
+
+/// The kind of a core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreKind {
+    /// A PC with one efficiency class.
+    Plain,
+    /// The highest efficiency class of its group (a P-core).
+    Performance,
+    /// A lower class (an E-core).
+    Efficient,
+    /// On a cache group below the top level (an LP E-core).
+    LowPower,
+}
+
+/// One logical processor of the map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapThread {
+    /// Its index within the group (what `--cpus` and a pick name).
+    pub index: u8,
+    /// Why it cannot be picked for the program the map is drawn for, if so.
+    pub locked: Option<ThreadLock>,
+}
+
+/// Why a logical processor cannot be picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadLock {
+    /// A 32-bit program uses processors 0 to 31 of a group only (ADR 0022 B6).
+    X86Beyond32,
+}
+
+/// The map of `topo` for a program of `bitness` (pure; the topology is validated first, so the
+/// map and its fingerprint are those of a valid layout).
+///
+/// # Errors
+/// [`TopologyError`]: the topology violates an invariant.
+pub fn cpu_map(topo: &CpuTopology, bitness: Bitness) -> Result<CpuMapView, TopologyError> {
+    let layout = rerun_proto::cpu::pick::layout(topo)?;
+    let hybrid = topo.is_hybrid();
+    let level = |llc: u32| {
+        usize::try_from(llc)
+            .ok()
+            .and_then(|i| topo.llcs.get(i))
+            .map_or((0, 0), |l| (l.level, l.size))
+    };
+    let mut groups: Vec<MapGroup> = Vec::new();
+    // `cpus` is sorted by (group, index): a group's processors are adjacent.
+    for c in &topo.cpus {
+        if groups.last().is_none_or(|g| g.group != c.group) {
+            groups.push(MapGroup {
+                group: c.group,
+                blocks: Vec::new(),
+            });
+        }
+        let Some(g) = groups.last_mut() else { continue };
+        let b = match g.blocks.iter().position(|b| b.llc == c.llc) {
+            Some(i) => i,
+            None => {
+                let (lv, size) = level(c.llc);
+                g.blocks.push(MapBlock {
+                    llc: c.llc,
+                    level: lv,
+                    size,
+                    largest: false,
+                    kind: BlockKind::Normal,
+                    cores: Vec::new(),
+                });
+                g.blocks.len() - 1
+            }
+        };
+        let block = &mut g.blocks[b];
+        let thread = MapThread {
+            index: c.index,
+            locked: (bitness == Bitness::X86 && c.index >= rerun_proto::cpu::rule::X86_INDEX_LIMIT)
+                .then_some(ThreadLock::X86Beyond32),
+        };
+        match block.cores.iter_mut().find(|k| k.core == c.core) {
+            Some(k) => k.threads.push(thread),
+            None => block.cores.push(MapCore {
+                core: c.core,
+                kind: if hybrid {
+                    CoreKind::Performance
+                } else {
+                    CoreKind::Plain
+                },
+                threads: vec![thread],
+            }),
+        }
+    }
+    for g in &mut groups {
+        g.blocks.sort_by_key(|b| b.llc);
+        let top = g.blocks.iter().map(|b| b.level).max().unwrap_or(0);
+        // The highest efficiency class of the group's processors on the top level.
+        let class_of = |core: u32| {
+            topo.cpus
+                .iter()
+                .find(|c| c.group == g.group && c.core == core)
+                .map_or(0, |c| c.efficiency_class)
+        };
+        let top_class = g
+            .blocks
+            .iter()
+            .filter(|b| b.level == top)
+            .flat_map(|b| b.cores.iter().map(|k| class_of(k.core)))
+            .max()
+            .unwrap_or(0);
+        for b in &mut g.blocks {
+            if b.level < top {
+                b.kind = BlockKind::LowPower;
+            }
+            for k in &mut b.cores {
+                k.kind = match (b.kind, hybrid) {
+                    (BlockKind::LowPower, _) => CoreKind::LowPower,
+                    (BlockKind::Normal, false) => CoreKind::Plain,
+                    (BlockKind::Normal, true) if class_of(k.core) >= top_class => {
+                        CoreKind::Performance
+                    }
+                    (BlockKind::Normal, true) => CoreKind::Efficient,
+                };
+            }
+        }
+        let sizes: Vec<u64> = g
+            .blocks
+            .iter()
+            .filter(|b| b.kind == BlockKind::Normal)
+            .map(|b| b.size)
+            .collect();
+        let max = sizes.iter().copied().max().unwrap_or(0);
+        if sizes.iter().any(|s| *s < max) {
+            for b in &mut g.blocks {
+                b.largest = b.kind == BlockKind::Normal && b.size == max;
+            }
+        }
+    }
+    Ok(CpuMapView {
+        layout,
+        groups,
+        hybrid,
+    })
 }

@@ -2053,6 +2053,13 @@ pub enum Msg {
         /// A value.
         n: u32,
     },
+    /// The readout: the own pick of processors was made on another processor layout (ADR 0033).
+    AdvReadPickStale,
+    /// A card: an own pick of processors (ADR 0033), with the number picked.
+    AdvSumPick {
+        /// A value.
+        n: u32,
+    },
 }
 
 /// The text of `m` in `lang`.
@@ -3202,6 +3209,10 @@ fn en(m: Msg) -> Cow<'static, str> {
         AdvOwnNoExe => "Rerun found no program in this game's folder that it can name, so it offers no own settings here.",
         AdvNeedsMain => "Choose the main program to set your own settings.",
         AdvOwnMore { shown, n } => return format!("Showing the first {shown} of {n} programs.").into(),
+        AdvReadPickStale => "Your own pick of processors no longer matches the processor layout of this PC. Pick the processors again.",
+        AdvSumPick { n } => {
+            return if n == 1 { "own pick of 1 processor".into() } else { format!("own pick of {n} processors").into() };
+        }
         TidyLine { n } => {
             return if n == 1 {
                 "1 older history entry removed".into()
@@ -4335,6 +4346,10 @@ fn de(m: Msg) -> Cow<'static, str> {
         AdvOwnNoExe => "Rerun hat im Ordner dieses Spiels kein Programm gefunden, das es nennen kann, darum bietet es hier keine eigenen Einstellungen an.",
         AdvNeedsMain => "Wähle das Hauptprogramm, um eigene Einstellungen festzulegen.",
         AdvOwnMore { shown, n } => return format!("Die ersten {shown} von {n} Programmen werden gezeigt.").into(),
+        AdvReadPickStale => "Deine Wahl der Prozessoren passt nicht mehr zur Prozessor-Anordnung dieses PCs. Wähle die Prozessoren neu.",
+        AdvSumPick { n } => {
+            return if n == 1 { "eigene Wahl von 1 Prozessor".into() } else { format!("eigene Wahl von {n} Prozessoren").into() };
+        }
         TidyLine { n } => {
             return if n == 1 {
                 "1 älterer Verlaufseintrag entfernt".into()

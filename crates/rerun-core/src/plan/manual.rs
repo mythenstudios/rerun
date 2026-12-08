@@ -1,8 +1,9 @@
 //! Manual steps ("Advanced", ADR 0029): what the user chose for a game themselves, recorded in
 //! [`super::Plan::manual`] for display ("your own setting") and for filling the form again.
 //!
-//! The type is the allowlist: a launch part (`method` `direct` or `watch`, a CPU rule, a
-//! priority, and Steam's launch entry where the Topo names none, review S1 of E-1a),
+//! The type is the allowlist: a launch part (`method` `direct` or `watch`, a CPU rule or a hand
+//! pick of processors bound to this PC's processor layout (ADR 0033), a priority, and Steam's
+//! launch entry where the Topo names none, review S1 of E-1a),
 //! compatibility flags (tokens of the add allowlist, on the plan's main executable) and, for a
 //! game without a matched Topo (slice E-1b), the main executable. The one path, `start`, is a
 //! plain `.exe` of the game folder the engine and the `launch_method` planner fence (a folder
@@ -22,7 +23,7 @@ use super::Rules;
 use crate::path::RelPath;
 use crate::policy::registry::TokenName;
 use crate::policy::registry::layers::{self, MAX_ADD};
-use crate::prim::{CpuRuleSpec, MethodSpec, PrioritySpec};
+use crate::prim::{CpuPickSpec, CpuRuleSpec, MethodSpec, PickForm, PrioritySpec};
 use rerun_proto::cpu::rule::Prefer;
 
 /// The user's own launch settings and compatibility flags for one game (module docs).
@@ -64,6 +65,11 @@ pub struct ManualLaunch {
     /// The priority class.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<PrioritySpec>,
+    /// A hand pick of logical processors instead of the CPU rule (ADR 0033): one group, the
+    /// indices within it, the mode and the fingerprint of the processor layout it was made on;
+    /// never together with `cpu`. The planner checks it on this PC's topology.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<CpuPickSpec>,
 }
 
 /// The launch methods a manual rule may use: never `auto`, `hold`, `ifeo` or `inproc`.
@@ -105,12 +111,18 @@ pub enum ManualError {
     /// Nothing chosen.
     #[error("your own settings name nothing: set a CPU rule, a priority or a compatibility flag")]
     Empty,
-    /// A launch part without a rule and a priority.
+    /// A launch part without a rule, a pick and a priority.
     #[error(
-        "your own launch settings need a CPU rule or a priority (the method alone changes \
-         nothing)"
+        "your own launch settings need a CPU rule, a pick of processors or a priority (the \
+         method alone changes nothing)"
     )]
     NoRule,
+    /// A CPU rule and a pick of processors together (ADR 0033).
+    #[error("your own settings name a CPU rule and a pick of processors: choose one")]
+    RuleAndPick,
+    /// The form of the pick (no processor, an index of 64 or above, not ascending or twice).
+    #[error("{0}")]
+    Pick(PickForm),
     /// The CPU rule is refused (`report_cores`, nothing restricted, `max_threads` out of range).
     #[error("your own CPU rule: {0}")]
     Cpu(String),
@@ -151,11 +163,18 @@ impl Manual {
         if self.launch.is_none() && self.layers.is_empty() {
             return Err(ManualError::Empty);
         }
-        if let Some(l) = &self.launch
-            && l.cpu.is_none()
-            && l.priority.is_none()
-        {
-            return Err(ManualError::NoRule);
+        if let Some(l) = &self.launch {
+            if l.cpu.is_none() && l.pick.is_none() && l.priority.is_none() {
+                return Err(ManualError::NoRule);
+            }
+            // ADR 0033: the structure of a pick, with every rule set (it is the wire form; what
+            // the processors mean is the planner's, on this PC's topology).
+            if l.cpu.is_some() && l.pick.is_some() {
+                return Err(ManualError::RuleAndPick);
+            }
+            if let Some(p) = &l.pick {
+                p.form().map_err(ManualError::Pick)?;
+            }
         }
         for (i, t) in self.layers.iter().enumerate() {
             if self.layers[..i].contains(t) {

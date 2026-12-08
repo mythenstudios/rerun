@@ -171,6 +171,7 @@ pub(crate) fn plan(sys: &FakeSystem, index: [u8; 32], k: Kind) -> PlanHash {
             reg: crate::policy::registry::RegPolicy.reader(sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     )
     .unwrap();
@@ -562,6 +563,7 @@ fn f1_a_rule_with_an_option_value_passes_recheck_and_helper() {
                 reg: crate::policy::registry::RegPolicy.reader(&fw.sys),
                 app_path: None,
                 user_data: None,
+                cpu: None,
             },
             &crate::exec::LiveState::default(),
         )
@@ -1349,6 +1351,7 @@ fn f8_a_rule_first_then_the_patch() {
                     reg: crate::policy::registry::RegPolicy.reader(&fw.sys),
                     app_path: None,
                     user_data: None,
+                    cpu: None,
                 },
             )
             .unwrap();

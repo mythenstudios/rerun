@@ -554,7 +554,7 @@ fn lm_p5_a_watch_target_is_the_main_executable_under_the_current_rules() {
 
 #[test]
 fn lm_p6_a_pick_is_previewed_as_a_pick_never_as_a_rule() {
-    // P5-CPUMAP K-1 (ADR 0033): core plans no pick yet; a profile with one is shown as it is.
+    // P5-CPUMAP (ADR 0033): a profile with a pick shows its processors, never a rule.
     use rerun_proto::cpu::pick::{CpuPick, Layout};
     let mut prof = proto::decode(&profile_bytes(&format!(r"{GAME}\game.exe"), 8)).unwrap();
     prof.cpu = Some(CpuLimit::Pick(CpuPick {
@@ -567,7 +567,10 @@ fn lm_p6_a_pick_is_previewed_as_a_pick_never_as_a_rule() {
     set_content(&mut p, inline(proto::encode(&prof).unwrap()));
     let text = preview(&p).to_string();
     assert!(
-        text.contains("     cpu pick group 0, mask 0xfffc, mode hard, layout 991dd876c95e1653\n"),
+        text.contains(
+            "     cpu your own pick of processors 2-15 of group 0, mode hard, only on processor \
+             layout 991dd876c95e1653\n"
+        ),
         "{text}"
     );
     assert!(!text.contains("max_threads"), "{text}");

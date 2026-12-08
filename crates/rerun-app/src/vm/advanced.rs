@@ -421,6 +421,7 @@ impl Form {
             },
             cpu,
             priority: self.priority,
+            pick: None,
         })
     }
 
@@ -1417,8 +1418,15 @@ pub fn readout(v: &MachineView, lang: Lang) -> ReadoutVm {
             detail: None,
             note: None,
         },
-        Err(MachineWhy::Empty { .. }) => ReadoutVm {
+        // A pick that names a processor the group lacks (a hand-edited profile) selects nothing
+        // here either; the map of slice K-3 never offers one.
+        Err(MachineWhy::Empty { .. } | MachineWhy::PickMissing) => ReadoutVm {
             line: tx(lang, Msg::AdvReadEmpty),
+            detail: None,
+            note: None,
+        },
+        Err(MachineWhy::LayoutChanged) => ReadoutVm {
+            line: tx(lang, Msg::AdvReadPickStale),
             detail: None,
             note: None,
         },
@@ -1480,6 +1488,18 @@ pub fn manual_lines(m: &Manual, lang: Lang) -> Vec<String> {
                 ));
             }
             if c.mode == Some(ModeSpec::Soft) {
+                p.push(tx(lang, Msg::AdvSumSoft));
+            }
+        }
+        // ADR 0033: a pick made in the CLI (the app's map follows with slice K-3).
+        if let Some(k) = &l.pick {
+            p.push(tx(
+                lang,
+                Msg::AdvSumPick {
+                    n: u32::try_from(k.processors.len()).unwrap_or(u32::MAX),
+                },
+            ));
+            if k.mode == Some(ModeSpec::Soft) {
                 p.push(tx(lang, Msg::AdvSumSoft));
             }
         }

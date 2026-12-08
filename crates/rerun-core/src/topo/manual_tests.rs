@@ -138,6 +138,7 @@ fn plan_m(
         reg: RegPolicy.reader(sys),
         app_path: None,
         user_data: None,
+        cpu: None,
     };
     let prof = hw::read(
         &FakeSystem::builder().build().unwrap(),

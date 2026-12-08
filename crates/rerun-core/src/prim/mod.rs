@@ -56,9 +56,10 @@ pub use gpu_preference::{AlreadySet, GpuPreferenceSpec};
 pub use ini_set::{IniSetSpec, IniSetValue};
 pub use laa_patch::{LaaFacts, LaaPatchSpec};
 pub use launch_method::{
-    CpuRuleSpec, ExcludeFirstSpec, LaunchAllowed, LaunchArgText, LaunchMethodSpec, MAX_THREADS,
-    MachineView, MachineWhy, MethodSpec, ModeSpec, PreferL3Spec, PreferSpec, PrioritySpec, SHIM,
-    SelectionShown, allowed, on_this_machine, rule_on_this_machine, steam_option_text,
+    CpuPickSpec, CpuRuleSpec, ExcludeFirstSpec, LaunchAllowed, LaunchArgText, LaunchMethodSpec,
+    LayoutText, MAX_THREADS, MachineView, MachineWhy, MethodSpec, ModeSpec, PickForm, PreferL3Spec,
+    PreferSpec, PrioritySpec, SHIM, SelectionShown, allowed, on_this_machine, pick_on_this_machine,
+    rule_on_this_machine, steam_option_text,
 };
 pub use package::{GameBuild, PackageRefusal};
 pub use registry_set::{RegValueEntry, RegistrySetSpec};
@@ -205,6 +206,11 @@ pub struct PlanCtx<'a> {
     /// The user data folder (P4-12), opened by the front end only if a step needs it
     /// ([`needs_user_data`]); a step with [`StepRoot::UserData`] is refused without it.
     pub user_data: Option<&'a UserDataDir<'a>>,
+    /// The topology of this computer as the front end read it (`Err`: why not, raw text), read
+    /// only when a `launch_method` step holds a hand pick of processors (ADR 0033): the planner
+    /// checks the pick against it (the layout, the group, the processors, "limits nothing").
+    /// `None` refuses such a step; a step without a pick never reads it.
+    pub cpu: Option<&'a Result<rerun_proto::cpu::CpuTopology, String>>,
 }
 
 /// The ops planned so far, shared by the steps of one plan.

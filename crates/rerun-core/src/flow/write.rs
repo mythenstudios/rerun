@@ -195,6 +195,27 @@ impl Selection {
     }
 }
 
+/// The topology of this computer for a plan with a hand pick of processors (ADR 0033): read only
+/// when the user's own settings `manual` pick processors or the live launch profile holds a
+/// pick (a kept part is checked as if new, P5-OE S1); `None` otherwise (no plan step reads it).
+/// `Err` is the raw reason (the planner escapes it).
+pub(crate) fn pick_topology(
+    sys: &dyn System,
+    manual: Option<&Manual>,
+    live: &exec::LiveState,
+) -> Option<Result<rerun_proto::cpu::CpuTopology, String>> {
+    let picks = manual
+        .and_then(|m| m.launch.as_ref())
+        .is_some_and(|l| l.pick.is_some())
+        || live.profile.as_ref().is_some_and(|k| {
+            matches!(
+                k.profile.cpu,
+                Some(rerun_proto::cpu::rule::CpuLimit::Pick(_))
+            )
+        });
+    picks.then(|| sys.topology().read().map_err(|e| e.to_string()))
+}
+
 /// What the selection gave on the one Topo that matched.
 #[derive(Debug)]
 pub struct Picked {
@@ -225,6 +246,8 @@ pub fn plan(g: &Guarded<'_>, app_id: u32, sel: &Selection) -> Result<Lookup<Pick
                     .map_err(|e| PlanRefusal::Engine(Box::new(EngineError::Live(e))))?,
                 None => exec::LiveState::default(),
             };
+            // ADR 0033: the processors only when a hand pick is planned or kept.
+            let cpu = pick_topology(sys, sel.manual.as_ref(), &live);
             let user_data = match &t.user_data {
                 Some(u) if topo::needs_user_data(t, &sel.engine(), m.profile) => Some(
                     UserDataDir::open(sys, g.fr(), u.base(), u.sub())
@@ -240,6 +263,7 @@ pub fn plan(g: &Guarded<'_>, app_id: u32, sel: &Selection) -> Result<Lookup<Pick
                 reg: RegPolicy.reader(sys),
                 app_path: m.app_path,
                 user_data: user_data.as_ref(),
+                cpu: cpu.as_ref(),
             };
             let tp = topo::plan(&index, t, &facts, &sel.engine(), &ctx, &live)
                 .map_err(|e| PlanRefusal::Engine(Box::new(e)))?;
@@ -300,6 +324,12 @@ pub fn plan_steps(
             }
             _ => None,
         };
+        // ADR 0033: the processors only for a step with a hand pick.
+        let cpu = sf
+            .steps
+            .iter()
+            .any(|s| matches!(s, prim::Step::LaunchMethod(l) if l.pick.is_some()))
+            .then(|| sys.topology().read().map_err(|e| e.to_string()));
         let ctx = PlanCtx {
             game,
             app: g.app(),
@@ -308,6 +338,7 @@ pub fn plan_steps(
             reg: RegPolicy.reader(sys),
             app_path: app_path.as_ref(),
             user_data: user_data.as_ref(),
+            cpu: cpu.as_ref(),
         };
         let bytes = prim::plan(&sf.steps, &ctx)?.encode()?;
         Ok((

@@ -244,7 +244,8 @@ pub struct ProfileShown {
     /// The priority class, if the profile sets one.
     pub priority: Option<&'static str>,
     /// The CPU limit, if the profile has one: a rule in the words of `docs/02-topo-format.md`,
-    /// or a hand pick (`pick group …, mask 0x…, mode …, layout …`, ADR 0033).
+    /// or a hand pick (`your own pick of processors 2-15 of group 0, mode hard, only on
+    /// processor layout …`, ADR 0033).
     pub cpu: Option<String>,
     /// `direct` and the started program (`run`, else `start`) is not the main executable of
     /// root 0 (folded): a launcher; the check covers it, not the game (ADR 0022 amendment
@@ -421,16 +422,15 @@ fn old(o: &FileState) -> (String, u64, String) {
     (hex32::to_string(&o.sha256), o.len, rhs(&o.attrs))
 }
 
-/// The CPU limit of a decoded profile in words: a rule's fields, or a hand pick's group, mask,
-/// mode and layout as the profile holds them. Core plans no pick before slice K-2 (ADR 0033);
-/// a profile with one is shown as it is, never as a rule.
+/// The CPU limit of a decoded profile in words: a rule's fields, or a hand pick's processors (as
+/// `--cpus` takes them), group, mode and the layout it is bound to (ADR 0033), never as a rule.
 fn limit_words(c: &CpuLimit) -> String {
     match c {
         CpuLimit::Rule(r) => cpu_words(r),
         CpuLimit::Pick(p) => format!(
-            "pick group {}, mask 0x{:x}, mode {}, layout {}",
+            "your own pick of processors {} of group {}, mode {}, only on processor layout {}",
+            crate::prim::launch_method::processor_ranges(p.mask),
             p.group,
-            p.mask,
             match p.mode {
                 Mode::Hard => "hard",
                 Mode::Soft => "soft",

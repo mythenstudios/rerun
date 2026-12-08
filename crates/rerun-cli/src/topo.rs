@@ -231,6 +231,27 @@ fn manual_text(m: &Manual, resolved: Option<MethodSpec>) -> String {
         if let Some(c) = &l.cpu {
             parts.push(format!("cpu {}", cpu_text(c)));
         }
+        // ADR 0033: the pick as `--cpus` takes it, and the layout it is bound to.
+        if let Some(k) = &l.pick {
+            let list = rerun_core::prim::launch_method::processor_ranges(
+                k.processors
+                    .iter()
+                    .fold(0u64, |m, i| m | (1u64 << (i & 63))),
+            );
+            parts.push(format!(
+                "cpus {}{list} (mode {}, only on processor layout {})",
+                if k.group == 0 {
+                    String::new()
+                } else {
+                    format!("{}:", k.group)
+                },
+                match k.mode {
+                    Some(ModeSpec::Soft) => "soft",
+                    Some(ModeSpec::Hard) | None => "hard",
+                },
+                k.layout.0
+            ));
+        }
         if let Some(p) = l.priority {
             parts.push(format!(
                 "priority {}",

@@ -6,27 +6,102 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 use rerun_core::escape;
+use rerun_core::flow::{self, BlockKind, CoreKind};
 use rerun_core::hw::arch::TableError;
 use rerun_core::hw::{
     self, ArchFact, CpuTopology, Fact, GpuArch, GpuArchTable, GpuFacts, GpuProfile, IntegratedFact,
     ProfileError, SystemProfile, VendorFact,
 };
+use rerun_core::prim::launch_method::processor_ranges;
 use rerun_core::sys::System;
 
 use crate::cli::Exit;
 use crate::messages::{ArchText, CacheLevel, FactText, Heading, Message, NotUniform};
 use crate::out::{Out, failed};
 
-/// Reads the profile with the built-in architecture table and prints it. Exit 0 also when a
-/// part could not be read; 1 only for a write error other than a closed pipe.
-pub fn system<W: Write, E: Write>(sys: &dyn System, out: &mut Out<W>, err: &mut Out<E>) -> Exit {
-    let table = GpuArchTable::builtin();
-    let profile = hw::read(sys, table.as_ref().ok().copied());
-    let lines = render(&profile, table.as_ref().err());
-    match out.lines(&lines).and_then(|()| out.flush()) {
+/// Reads the profile with the built-in architecture table and prints it; with `cpus` only the
+/// map of the processors (ADR 0033), from the topology alone. Exit 0 also when a part could not
+/// be read; 1 only for a write error other than a closed pipe.
+pub fn system<W: Write, E: Write>(
+    sys: &dyn System,
+    cpus: bool,
+    out: &mut Out<W>,
+    err: &mut Out<E>,
+) -> Exit {
+    let written = if cpus {
+        let topo = sys.topology().read().map_err(|e| e.to_string());
+        out.lines(&cpu_map_lines(&topo))
+    } else {
+        let table = GpuArchTable::builtin();
+        let profile = hw::read(sys, table.as_ref().ok().copied());
+        out.lines(&render(&profile, table.as_ref().err()))
+    };
+    match written.and_then(|()| out.flush()) {
         Ok(()) => Exit::Report,
         Err(e) => failed(err, e),
     }
+}
+
+/// The map of the processors as lines (`rerun system --cpus`, ADR 0033): the layout, then per
+/// processor group its cache groups and their cores with their logical processors, the numbers
+/// `rerun plan <app-id> --cpus` takes. `topo`: the topology, or why it cannot be read (raw).
+pub fn cpu_map_lines(topo: &Result<CpuTopology, String>) -> Vec<Message<'static>> {
+    let mut m = vec![Message::CpuMapHeading];
+    let map = match topo {
+        Ok(t) => flow::cpu_map(t, flow::Bitness::X64).map_err(|e| e.to_string()),
+        Err(e) => Err(e.clone()),
+    };
+    let map = match map {
+        Ok(map) => map,
+        Err(e) => {
+            m.push(Message::CpuUnreadable { error: owned(&e) });
+            return m;
+        }
+    };
+    m.push(Message::CpuMapLayout {
+        layout: map.layout.to_hex(),
+    });
+    let mut wide = false;
+    for g in &map.groups {
+        let all: u64 = g
+            .blocks
+            .iter()
+            .flat_map(|b| &b.cores)
+            .flat_map(|c| &c.threads)
+            .fold(0, |acc, t| acc | (1u64 << t.index));
+        wide |= all >> 32 != 0;
+        m.push(Message::CpuMapGroup {
+            group: g.group,
+            processors: processor_ranges(all),
+        });
+        for b in &g.blocks {
+            m.push(Message::CpuMapBlock {
+                llc: b.llc,
+                level: b.level,
+                size: b.size,
+                largest: b.largest,
+                low_power: b.kind == BlockKind::LowPower,
+            });
+            for c in &b.cores {
+                m.push(Message::CpuMapCore {
+                    core: c.core,
+                    kind: match c.kind {
+                        CoreKind::Plain => None,
+                        CoreKind::Performance => Some("P-core"),
+                        CoreKind::Efficient => Some("E-core"),
+                        CoreKind::LowPower => Some("LP E-core"),
+                    },
+                    threads: processor_ranges(
+                        c.threads.iter().fold(0, |acc, t| acc | (1u64 << t.index)),
+                    ),
+                });
+            }
+        }
+    }
+    if wide {
+        m.push(Message::CpuMapX86);
+    }
+    m
 }
 
 /// The profile as lines. `table_error`: the built-in table failed validation (every

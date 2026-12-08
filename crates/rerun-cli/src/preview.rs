@@ -12,7 +12,7 @@ use rerun_core::exec::launch_result::ProfileId;
 use rerun_core::plan::{Preview, PreviewOp, ProfilePreview, RootKind};
 use rerun_core::policy::root::Shadow;
 use rerun_core::prim::MachineWhy;
-use rerun_core::prim::launch_method::{ProfileMethod as Method, RuleMode};
+use rerun_core::prim::launch_method::{CpuLimit, ProfileMethod as Method, RuleMode};
 use rerun_core::sys::System;
 
 use rerun_core::elevate::{PromptKind, PromptState};
@@ -329,6 +329,19 @@ pub fn launch_lines<'a>(p: &'a Preview, v: &'a LaunchView) -> Vec<Message<'a>> {
         Err(MachineWhy::Empty { after }) => {
             out.push(pm(ProfileMsg::MachineEmpty { after: *after }));
         }
+        Err(MachineWhy::LayoutChanged) => out.push(pm(ProfileMsg::MachineLayoutChanged)),
+        Err(MachineWhy::PickMissing) => out.push(pm(ProfileMsg::MachinePickMissing)),
+    }
+    if v.machine.low_power > 0 {
+        out.push(pm(ProfileMsg::LowPower {
+            n: v.machine.low_power,
+        }));
+    }
+    // ADR 0033: a pick is bound to its layout.
+    if let Some(CpuLimit::Pick(p)) = shown.and_then(|s| s.decoded.cpu.as_ref()) {
+        out.push(pm(ProfileMsg::PickBound {
+            layout: p.layout.to_hex(),
+        }));
     }
     if v.machine.groups > 1 && hard {
         out.push(pm(ProfileMsg::MultiGroup));

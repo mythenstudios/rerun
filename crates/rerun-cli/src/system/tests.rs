@@ -120,7 +120,7 @@ OS
 fn system_prints_the_profile_and_exits_0() {
     let sys = dev_machine().build().unwrap();
     let (mut out, mut err) = (Out::new(Vec::new()), Out::new(Vec::new()));
-    assert_eq!(system(&sys, &mut out, &mut err), Exit::Report);
+    assert_eq!(system(&sys, false, &mut out, &mut err), Exit::Report);
     let expected = shown(&hw::read(&sys, Some(table())), None);
     assert_eq!(String::from_utf8(out.into_inner()).unwrap(), expected);
     assert!(err.into_inner().is_empty());
@@ -143,7 +143,7 @@ fn system_on_a_closed_pipe_exits_0_and_on_a_write_error_1() {
             written: Vec::new(),
         });
         let mut err = Out::new(Vec::new());
-        assert_eq!(system(&sys, &mut out, &mut err), exit);
+        assert_eq!(system(&sys, false, &mut out, &mut err), exit);
         assert_eq!(String::from_utf8(err.into_inner()).unwrap(), stderr);
         assert_eq!(
             String::from_utf8(out.into_inner().written).unwrap(),
@@ -601,5 +601,71 @@ fn the_build_without_ubr_and_unreadable() {
             "OS\n  could not read the Windows build: CurrentBuildNumber: missing".to_owned(),
             unavailable
         )
+    );
+}
+
+const CORE_ULTRA_155H: &str = include_str!("../../../../tests/fixtures/cpu/core-ultra-7-155h.json");
+const THREADRIPPER: &str = include_str!("../../../../tests/fixtures/cpu/threadripper-7980x.json");
+
+fn map_of(sys: &FakeSystem) -> String {
+    let (mut out, mut err) = (Out::new(Vec::new()), Out::new(Vec::new()));
+    assert_eq!(system(sys, true, &mut out, &mut err), Exit::Report);
+    assert!(err.into_inner().is_empty());
+    String::from_utf8(out.into_inner()).unwrap()
+}
+
+/// C-TE22 (ADR 0033): `rerun system --cpus`, the map a pick is made on. Golden on the developer
+/// machine's 5950X: the layout, one group, two cache groups of eight cores with their logical
+/// processors as `--cpus` takes them.
+#[test]
+fn system_cpus_draws_the_map_of_the_5950x() {
+    let mut want = String::from(
+        "processor map (the numbers of rerun plan <app-id> --cpus; your own pick holds only on \
+         this processor layout):\n  processor layout 991dd876c95e1653\n  group 0: logical \
+         processors 0-31\n",
+    );
+    for ccd in 0..2u32 {
+        want.push_str(&format!("    cache group {ccd} (L3, 32 MiB):\n"));
+        for core in ccd * 8..ccd * 8 + 8 {
+            want.push_str(&format!(
+                "      core {core}: {},{}\n",
+                2 * core,
+                2 * core + 1
+            ));
+        }
+    }
+    assert_eq!(map_of(&dev_machine().build().unwrap()), want);
+}
+
+#[test]
+fn system_cpus_names_the_kinds_the_groups_and_the_unreadable() {
+    // Core Ultra 7 155H: P-, E- and LP E-cores, the LP block marked (D2 b: pickable).
+    let m = map_of(&machine().topology_json(CORE_ULTRA_155H).build().unwrap());
+    for line in [
+        "\n  processor layout 44ae2b3446be1ca9\n",
+        "\n      core 0 (P-core): 0,1\n",
+        "\n    cache group 1 (L2, 2 MiB), power-saving cores (LP E-cores): no rule selects them, \
+         your own pick may:\n",
+        " (LP E-core): 20\n",
+        " (E-core): ",
+    ] {
+        assert!(m.contains(line), "{line}\n{m}");
+    }
+    // Threadripper 7980X: two groups; how to pick in group 1; the x86 bound.
+    let m = map_of(&machine().topology_json(THREADRIPPER).build().unwrap());
+    for line in [
+        "\n  group 0: logical processors 0-63\n",
+        "\n  group 1: logical processors 0-63 (pick them with --cpus 1:<list>)\n",
+        "\n  a 32-bit game can use logical processors 0 to 31 of a group only\n",
+    ] {
+        assert!(m.contains(line), "{line}\n{m}");
+    }
+    // No topology: said, nothing else.
+    let m = map_of(&machine().build().unwrap());
+    assert!(
+        m.starts_with("processor map (")
+            && m.contains("\n  could not read the CPU topology: ")
+            && !m.contains("\n  processor layout "),
+        "{m}"
     );
 }

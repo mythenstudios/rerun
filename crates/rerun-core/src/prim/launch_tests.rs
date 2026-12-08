@@ -111,6 +111,7 @@ fn spec(start: &str) -> LaunchMethodSpec {
             ..CpuRuleSpec::default()
         }),
         priority: None,
+        pick: None,
         run: None,
         args: Vec::new(),
     }
@@ -133,6 +134,7 @@ fn plan_lm(sys: &FakeSystem, steps: &[Step], main: &str) -> Result<Plan, PlanErr
             reg: RegPolicy.reader(sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     )
 }
@@ -244,7 +246,7 @@ fn lp2_every_refusal_of_the_planner() {
         (
             "none of cpu, priority, run, args",
             |s| s.cpu = None,
-            "none of cpu, priority, run and args",
+            "none of cpu, pick, priority, run and args",
         ),
         (
             "cpu {}",
@@ -398,6 +400,7 @@ fn lp2_every_refusal_of_the_planner() {
             reg: RegPolicy.reader(&sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     );
     assert!(e(r).contains("only for a Steam game"));
@@ -417,6 +420,7 @@ fn lp2_every_refusal_of_the_planner() {
             reg: RegPolicy.reader(&sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     );
     assert!(e(r).contains("through a link"));
@@ -461,6 +465,7 @@ fn lp4_a_dry_run_without_rerun_s_folder_gives_the_same_plan() {
         main_exe: Some(&main),
         reg: RegPolicy.reader(&sys),
         app_path,
+        cpu: None,
     };
     let dry = plan(&one(spec("FFLauncher.exe")), &ctx(None, Some(&path))).unwrap();
     assert!(
@@ -651,6 +656,7 @@ fn lp9_another_app_path_is_refused_and_259_characters_are_accepted() {
             reg: RegPolicy.reader(&sys),
             app_path: Some(&other),
             user_data: None,
+            cpu: None,
         },
     );
     let e = r.expect_err("another app path").to_string();
@@ -766,8 +772,8 @@ fn lv1_the_rule_on_this_machine() {
         on_this_machine(Ok(topo(RYZEN_5950X)), &p).selection,
         Err(MachineWhy::NoRule)
     );
-    // A hand pick (P5-CPUMAP K-1, ADR 0033) is not a rule: shown as none until slice K-2 words
-    // it with its layout check, never as the selection of a rule.
+    // A hand pick (ADR 0033, slice K-2) is not a rule: its own selection on the layout it was
+    // made on, never mapped onto another one.
     let mut p = profile(any, Bitness::X64);
     p.cpu = Some(rerun_proto::cpu::rule::CpuLimit::Pick(
         rerun_proto::cpu::pick::CpuPick {
@@ -778,8 +784,14 @@ fn lv1_the_rule_on_this_machine() {
         },
     ));
     let v = on_this_machine(Ok(topo(RYZEN_5950X)), &p);
-    assert_eq!(v.selection, Err(MachineWhy::NoRule));
+    assert_eq!(
+        v.selection.as_ref().map(|s| (s.threads, s.mask)),
+        Ok((14, 0xFFFC))
+    );
     assert!(!v.x86_capped);
+    assert_eq!(v.low_power, 0);
+    let v = on_this_machine(Ok(topo(I9_14900K)), &p);
+    assert_eq!(v.selection, Err(MachineWhy::LayoutChanged));
 }
 
 #[test]
@@ -1011,6 +1023,7 @@ fn lw3_every_refusal_of_watch() {
             reg: RegPolicy.reader(&sys),
             app_path: None,
             user_data: None,
+            cpu: None,
         },
     );
     assert!(e(r).contains("only for a Steam game"));
