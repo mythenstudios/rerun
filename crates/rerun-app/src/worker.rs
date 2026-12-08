@@ -57,7 +57,7 @@
 //! channel; the thread ends after the job it runs. A write job counts as running from `send` to its
 //! end ([`Worker::busy_writing`]): the window does not close meanwhile.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -476,7 +476,8 @@ impl Worker {
                 // A library job that stopped a running scan: it runs next.
                 let mut next: Option<Job> = None;
                 let mut spoken = lang;
-                while let Some(job) = next.take().or_else(|| job_rx.recv().ok()) {
+                let mut queue = Queue::new(job_rx);
+                while let Some(job) = next.take().or_else(|| queue.wait()) {
                     // The language of this job (P5-10d); what the session kept in the old one
                     // (the system page) is read again.
                     let lang = if thread_german.load(Ordering::SeqCst) {
@@ -500,7 +501,7 @@ impl Worker {
                                 &job,
                                 lang,
                                 &mut session,
-                                &mut || job_rx.try_recv().ok(),
+                                &mut || queue.try_next(),
                                 &mut emit,
                             );
                         }
@@ -717,6 +718,66 @@ impl Session {
 pub fn run(env: Env<'_>, job: &Job, lang: Lang, emit: &mut dyn FnMut(Event)) {
     let mut session = Session::default();
     let _ = run_in(env, job, lang, &mut session, &mut || None, emit);
+}
+
+/// The window's jobs in the order it sent them, with the ones already taken off the channel to
+/// look ahead. A preview that a newer one replaces is skipped: every change of the selection asks
+/// for one, and a plan reads the game folder (for a game without a Topo, its executables twice),
+/// so a few quick changes queued seconds of previews nobody would see before "Apply" was ready.
+/// Skipping one is safe: a plan reads only, and the window takes only the newest preview.
+struct Queue {
+    rx: Receiver<Job>,
+    ahead: VecDeque<Job>,
+}
+
+impl Queue {
+    fn new(rx: Receiver<Job>) -> Self {
+        Self {
+            rx,
+            ahead: VecDeque::new(),
+        }
+    }
+
+    /// The next job, waiting for one; `None` when the window is gone.
+    fn wait(&mut self) -> Option<Job> {
+        let job = match self.ahead.pop_front() {
+            Some(j) => j,
+            None => self.rx.recv().ok()?,
+        };
+        Some(self.newest(job))
+    }
+
+    /// The next job that is already queued, without waiting.
+    fn try_next(&mut self) -> Option<Job> {
+        let job = self.ahead.pop_front().or_else(|| self.rx.try_recv().ok())?;
+        Some(self.newest(job))
+    }
+
+    /// `job`, or, when it is a preview a queued one replaces, the job after it.
+    fn newest(&mut self, mut job: Job) -> Job {
+        while matches!(job, Job::Plan { .. }) {
+            self.ahead.extend(self.rx.try_iter());
+            if !replaced(&self.ahead) {
+                break;
+            }
+            let Some(after) = self.ahead.pop_front() else {
+                break;
+            };
+            crate::trace::log(|| "worker: plan skipped, a newer one is queued".to_owned());
+            job = after;
+        }
+        job
+    }
+}
+
+/// Whether `ahead` holds a preview that replaces one before it: a [`Job::Plan`] with only jobs
+/// in between that need no particular preview (a readout; the report that an older preview was
+/// drawn, which the newer plan makes moot anyway). Any other job keeps the preview before it.
+fn replaced(ahead: &VecDeque<Job>) -> bool {
+    ahead
+        .iter()
+        .find(|j| !matches!(j, Job::Readout { .. } | Job::PreviewShown { .. }))
+        .is_some_and(|j| matches!(j, Job::Plan { .. }))
 }
 
 /// [`run`] in `session`. `waiting` hands out the next job that is already queued, without

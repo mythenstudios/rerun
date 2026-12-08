@@ -808,6 +808,91 @@ fn aw8_the_worker_runs_jobs_in_order_and_wakes_for_each_event() {
     }
 }
 
+/// A preview job of app 7 with `threads` as the own CPU rule (only told apart, never run).
+fn plan_job(threads: u16) -> Job {
+    Job::Plan {
+        app_id: 7,
+        picks: Vec::new(),
+        choices: Vec::new(),
+        manual: Some(rerun_core::plan::Manual {
+            launch: Some(rerun_core::plan::ManualLaunch {
+                cpu: Some(rerun_core::prim::CpuRuleSpec {
+                    max_threads: Some(threads),
+                    ..rerun_core::prim::CpuRuleSpec::default()
+                }),
+                ..rerun_core::plan::ManualLaunch::default()
+            }),
+            ..rerun_core::plan::Manual::default()
+        }),
+    }
+}
+
+#[test]
+fn aw8b_a_queued_preview_replaces_the_one_before_it() {
+    use super::Queue;
+    let readout = Job::Readout {
+        rule: rerun_core::prim::CpuRuleSpec::default(),
+        bitness: rerun_core::flow::Bitness::X86,
+    };
+    let shown = Job::PreviewShown { hash: "a".into() };
+    let apply = Job::Apply { hash: "a".into() };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut q = Queue::new(rx);
+    // Quick changes: only the newest preview runs; the readouts and the report between them
+    // keep their order.
+    for j in [
+        plan_job(2),
+        readout.clone(),
+        plan_job(4),
+        shown.clone(),
+        plan_job(6),
+        readout.clone(),
+        Job::Status,
+    ] {
+        tx.send(j).unwrap();
+    }
+    let mut got = Vec::new();
+    while let Some(j) = q.try_next() {
+        got.push(j);
+    }
+    assert_eq!(
+        got,
+        [
+            readout.clone(),
+            shown.clone(),
+            plan_job(6),
+            readout.clone(),
+            Job::Status
+        ]
+    );
+    // Another job between two previews keeps both: an apply of the shown plan, a game page.
+    for j in [
+        plan_job(2),
+        apply.clone(),
+        plan_job(4),
+        Job::Game {
+            app_id: 7,
+            name: None,
+        },
+        plan_job(6),
+    ] {
+        tx.send(j).unwrap();
+    }
+    let mut got = Vec::new();
+    while let Some(j) = q.try_next() {
+        got.push(j);
+    }
+    assert_eq!(got.len(), 5, "{got:?}");
+    // Waiting: a preview alone runs; one whose successor is already queued does not.
+    tx.send(plan_job(8)).unwrap();
+    assert_eq!(q.wait(), Some(plan_job(8)));
+    tx.send(plan_job(8)).unwrap();
+    tx.send(plan_job(10)).unwrap();
+    assert_eq!(q.wait(), Some(plan_job(10)));
+    drop(tx);
+    assert_eq!(q.wait(), None);
+}
+
 /// Runs `job` in `session` (jobs that wait: none) and returns every event.
 fn events_in(sys: &FakeSystem, session: &mut Session, job: &Job) -> Vec<Event> {
     let http = FakeHttp::default();
