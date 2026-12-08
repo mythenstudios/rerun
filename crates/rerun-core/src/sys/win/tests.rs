@@ -727,6 +727,39 @@ fn win_fulfils_topology_contract() {
     topology_contract(&WinTopology::new()).unwrap_or_else(|e| panic!("{e}"));
 }
 
+/// Read-only: the real brand string gives the name Windows itself reports (P5-CPUMAP N-1).
+/// Windows fills `ProcessorNameString` from the same `CPUID` leaves at boot, so a wrong register
+/// order at the call site fails here even though it would still be printable ASCII. The name is
+/// not printed.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn win_reads_the_processor_name() {
+    let raw = WinTopology::new().brand().unwrap().unwrap();
+    let name = crate::hw::cpu_name::parse(&raw).unwrap().unwrap();
+    assert!(name.bytes().any(|b| b.is_ascii_alphabetic()));
+    let key = RegKey::new(
+        Hive::LocalMachine,
+        RegView::Native,
+        r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+    );
+    let Some(RegValue::String(windows)) = WinRegistry::new()
+        .unwrap()
+        .get(&key, "ProcessorNameString")
+        .unwrap()
+    else {
+        panic!("ProcessorNameString is not a string value");
+    };
+    let windows = windows
+        .split(' ')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        name == windows,
+        "the brand string differs from ProcessorNameString"
+    );
+}
+
 /// Read-only: `WinSystem` hands out the real parts, each fulfilling its contract (the file
 /// system and registry contracts need fixtures and run on the parts directly above).
 #[test]

@@ -47,7 +47,7 @@ pub use http::{FakeHttp, FakeReply, Trip};
 pub use known_folders::FakeKnownFolders;
 pub use registry::{FakeRegistry, MAX_LINK_HOPS, RegHook};
 pub use shell::{FakeShell, Opened};
-pub use topology::FakeTopology;
+pub use topology::{FakeTopology, RYZEN_5950X_BRAND};
 
 use super::contract::{Access, FsFixture, Held, Share};
 use super::fs::{Attrs, tag};
@@ -496,7 +496,7 @@ impl FakeSystemBuilder {
 
     fn set_topology(mut self, topology: SysResult<FakeTopology>) -> Self {
         match topology {
-            Ok(t) => self.sys.topology = t,
+            Ok(t) => self.sys.topology = t.with_brand_of(&self.sys.topology),
             Err(e) => {
                 if self.error.is_none() {
                     self.error = Some(e);
@@ -535,6 +535,19 @@ impl FakeSystemBuilder {
     /// CPU topology from a JSON fixture (`tests/fixtures/cpu/*.json`), validated.
     pub fn topology_json(self, json: &str) -> Self {
         self.set_topology(FakeTopology::from_json(json))
+    }
+
+    /// The processor brand string as `CPUID` returns it (48 raw bytes, unchecked; e.g.
+    /// [`RYZEN_5950X_BRAND`]). Without it the fake reports none. Independent of the topology.
+    pub fn cpu_brand(mut self, raw: [u8; 48]) -> Self {
+        self.sys.topology.set_brand(Some(raw));
+        self
+    }
+
+    /// Reading the brand string fails with `kind`.
+    pub fn cpu_brand_error(mut self, kind: SysErrorKind) -> Self {
+        self.sys.topology.fail_brand_with(kind);
+        self
     }
 
     /// Sets a known folder (default: [`FakeKnownFolders::standard`]).

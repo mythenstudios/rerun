@@ -10,7 +10,7 @@ use rerun_core::hw::arch::{TableError, TableErrorKind, TablePos};
 use rerun_core::hw::{
     self, ArchId, GpuArch, GpuArchTable, GpuEntry, GpuProfile, GpuVendor, SystemProfile,
 };
-use rerun_core::sys::fake::{FakeSystem, FakeSystemBuilder};
+use rerun_core::sys::fake::{FakeSystem, FakeSystemBuilder, RYZEN_5950X_BRAND};
 use rerun_core::sys::registry::{Hive, RegKey, RegValue, RegView};
 use rerun_core::sys::{GpuAdapter, SysErrorKind};
 
@@ -46,14 +46,27 @@ fn table() -> &'static GpuArchTable {
     GpuArchTable::builtin().unwrap()
 }
 
-/// The developer machine's shape: RX 9070 XT and the Basic Render Driver, the 5950X, a build
-/// with `UBR`.
+/// The developer machine's shape: RX 9070 XT and the Basic Render Driver, the 5950X with its
+/// brand string, a build with `UBR`.
 fn dev_machine() -> FakeSystemBuilder {
+    machine()
+        .cpu_brand(RYZEN_5950X_BRAND)
+        .topology_json(RYZEN_5950X)
+}
+
+/// The developer machine's GPUs and build, no topology and no brand string (synthetic CPUs).
+fn machine() -> FakeSystemBuilder {
     FakeSystem::builder()
         .gpu(rx_9070_xt())
         .gpu(basic_render_driver())
-        .topology_json(RYZEN_5950X)
         .os_build(26300, Some(9711))
+}
+
+/// `name` as `CPUID` returns it: NUL-padded to 48 bytes.
+fn brand(name: &[u8]) -> [u8; 48] {
+    let mut raw = [0; 48];
+    raw[..name.len()].copy_from_slice(name);
+    raw
 }
 
 fn read(b: FakeSystemBuilder, table: Option<&GpuArchTable>) -> SystemProfile {
@@ -68,6 +81,7 @@ fn shown(p: &SystemProfile, table_error: Option<&TableError>) -> String {
 
 const DEV_CPU: &str = "\
 CPU
+  name: AMD Ryzen 9 5950X 16-Core Processor
   2 L3 groups x 8 cores x 2 threads (16 cores, 32 threads)
   L3 group 0: 32 MiB, 8 cores x 2 threads, cores 0-7
   L3 group 1: 32 MiB, 8 cores x 2 threads, cores 8-15
@@ -330,13 +344,19 @@ fn a_hostile_adapter_name_is_escaped() {
 
 #[test]
 fn a_four_core_cpu_without_smt() {
-    let p = read(dev_machine().topology_json(I5_6600), Some(table()));
+    let p = read(
+        machine()
+            .topology_json(I5_6600)
+            .cpu_brand(brand(b"Intel(R) Core(TM) i5-6600 CPU @ 3.30GHz")),
+        Some(table()),
+    );
     let all = shown(&p, None);
     let cpu = all.split("\n\n").nth(1).unwrap();
     assert_eq!(
         cpu,
         "\
 CPU
+  name: Intel(R) Core(TM) i5-6600 CPU @ 3.30GHz
   1 L3 group x 4 cores x 1 thread (4 cores, 4 threads)
   L3 group 0: 6 MiB, 4 cores x 1 thread, cores 0-3
   efficiency class 0: 4 cores, 4 threads
@@ -389,13 +409,14 @@ fn hybrid() -> String {
 
 #[test]
 fn a_hybrid_cpu() {
-    let p = read(dev_machine().topology_json(&hybrid()), Some(table()));
+    let p = read(machine().topology_json(&hybrid()), Some(table()));
     let all = shown(&p, None);
     let cpu = all.split("\n\n").nth(1).unwrap();
     assert_eq!(
         cpu,
         "\
 CPU
+  name: not reported by the processor
   1 L3 group, 6 cores, 8 threads (threads per core differ)
   L3 group 0: 12 MiB, 6 cores, 8 threads, cores 0-5
   efficiency class 0: 4 cores, 4 threads
@@ -422,12 +443,13 @@ fn groups_of_different_sizes_and_levels() {
         ],
         &[(3, 16 << 20), (2, 2 << 20)],
     );
-    let p = read(dev_machine().topology_json(&t), Some(table()));
+    let p = read(machine().topology_json(&t), Some(table()));
     let all = shown(&p, None);
     assert_eq!(
         all.split("\n\n").nth(1).unwrap(),
         "\
 CPU
+  name: not reported by the processor
   2 last-level cache groups, 6 cores, 10 threads (groups of different sizes)
   L3 group 0: 16 MiB, 4 cores x 2 threads, cores 0-3
   L2 group 1: 2 MiB, 2 cores x 1 thread, cores 4-5
@@ -447,8 +469,8 @@ fn the_topology_could_not_be_read() {
     let all = shown(&p, None);
     assert_eq!(
         all.split("\n\n").nth(1).unwrap(),
-        "CPU\n  could not read the CPU topology: CPU topology: unsupported: fake topology: none \
-         configured (FakeSystemBuilder::topology)"
+        "CPU\n  name: not reported by the processor\n  could not read the CPU topology: CPU \
+         topology: unsupported: fake topology: none configured (FakeSystemBuilder::topology)"
     );
     assert!(
         all.contains(
@@ -457,6 +479,82 @@ fn the_topology_could_not_be_read() {
         ),
         "{all}"
     );
+}
+
+/// The name line (first CPU line) of `b`, the rest of the block unchanged.
+fn name_line(b: FakeSystemBuilder) -> String {
+    let all = shown(&read(b, Some(table())), None);
+    let cpu = all.split("\n\n").nth(1).unwrap();
+    let mut lines = cpu.lines();
+    assert_eq!(lines.next(), Some("CPU"));
+    let name = lines.next().unwrap().to_owned();
+    assert_eq!(
+        lines.next(),
+        Some("  2 L3 groups x 8 cores x 2 threads (16 cores, 32 threads)")
+    );
+    name
+}
+
+#[test]
+fn the_cpu_name_is_display_only_and_checked() {
+    // Intel's left padding (right-aligned in the 47 bytes before the NUL) is trimmed.
+    let mut left = [b' '; 48];
+    let p4 = b"Intel(R) Pentium(R) 4 CPU 3.00GHz";
+    left[47 - p4.len()..47].copy_from_slice(p4);
+    left[47] = 0;
+    assert_eq!(
+        name_line(machine().topology_json(RYZEN_5950X).cpu_brand(left)),
+        "  name: Intel(R) Pentium(R) 4 CPU 3.00GHz"
+    );
+    // Inner runs of spaces (Core 2) become one.
+    assert_eq!(
+        name_line(
+            machine()
+                .topology_json(RYZEN_5950X)
+                .cpu_brand(brand(b"Intel(R) Core(TM)2 Duo CPU     E8400  @ 3.00GHz"))
+        ),
+        "  name: Intel(R) Core(TM)2 Duo CPU E8400 @ 3.00GHz"
+    );
+    // Printable ASCII is shown as is, quotes and backslashes included.
+    assert_eq!(
+        name_line(
+            machine()
+                .topology_json(RYZEN_5950X)
+                .cpu_brand(brand(br#"QEMU "Virtual" CPU \ 2.5+"#))
+        ),
+        r#"  name: QEMU "Virtual" CPU \ 2.5+"#
+    );
+    // A hypervisor's control characters never reach the terminal, not even escaped.
+    let mut hostile = brand(b"AMD Ryzen 9 5950X\x1b]0;title\x07");
+    hostile[30] = 0xE2;
+    let mut high = brand(b"AMD Ryzen 9 5950X");
+    high[5] = 0xE2;
+    for raw in [hostile, high] {
+        assert_eq!(
+            name_line(machine().topology_json(RYZEN_5950X).cpu_brand(raw)),
+            "  could not read the CPU name: CPU name: malformed"
+        );
+    }
+    // Nothing left after trimming: no name, as without the brand leaves.
+    for raw in [[0; 48], [b' '; 48]] {
+        assert_eq!(
+            name_line(machine().topology_json(RYZEN_5950X).cpu_brand(raw)),
+            "  name: not reported by the processor"
+        );
+    }
+    assert_eq!(
+        name_line(
+            machine()
+                .topology_json(RYZEN_5950X)
+                .cpu_brand_error(SysErrorKind::AccessDenied)
+        ),
+        "  could not read the CPU name: CPU name: access denied: fake topology: brand string"
+    );
+    // Never a condition.
+    let all = shown(&read(dev_machine(), Some(table())), None);
+    let conditions = all.split("\n\n").nth(3).unwrap();
+    assert!(!conditions.contains("name"), "{conditions}");
+    assert!(!conditions.contains("Ryzen"), "{conditions}");
 }
 
 fn os_block(b: FakeSystemBuilder) -> (String, String) {

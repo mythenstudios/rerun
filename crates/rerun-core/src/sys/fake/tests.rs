@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{Domain, FakeFs, FakeSystem, Fault, FsOp, Prim, StepEvent};
+use super::{Domain, FakeFs, FakeSystem, Fault, FsOp, Prim, RYZEN_5950X_BRAND, StepEvent};
 use crate::path::RelPath;
 use crate::sys::contract::{
     Access, FsFixture, Held, Share, fs_identity_contract, fs_link_read_contract,
@@ -535,6 +535,9 @@ impl Topology for RawTopology {
     fn read(&self) -> SysResult<CpuTopology> {
         Ok(self.0.clone())
     }
+    fn brand(&self) -> SysResult<Option<[u8; 48]>> {
+        Ok(None)
+    }
 }
 
 #[test]
@@ -561,6 +564,9 @@ impl Topology for Flapping {
         t.cpus[0].cpu_set_id += self.0.fetch_add(1, Ordering::Relaxed);
         Ok(t)
     }
+    fn brand(&self) -> SysResult<Option<[u8; 48]>> {
+        Ok(None)
+    }
 }
 
 #[test]
@@ -568,6 +574,25 @@ fn the_topology_contract_catches_an_unstable_topology() {
     let t = serde_json::from_str(I5_6600).unwrap();
     let err = topology_contract(&Flapping(0.into(), t)).unwrap_err();
     assert!(err.contains("stable across calls"), "{err}");
+}
+
+/// A stable topology whose brand string differs on every second read.
+struct FlappingBrand(std::sync::atomic::AtomicU8, CpuTopology);
+
+impl Topology for FlappingBrand {
+    fn read(&self) -> SysResult<CpuTopology> {
+        Ok(self.1.clone())
+    }
+    fn brand(&self) -> SysResult<Option<[u8; 48]>> {
+        Ok(Some([self.0.fetch_add(1, Ordering::Relaxed); 48]))
+    }
+}
+
+#[test]
+fn the_topology_contract_catches_an_unstable_brand() {
+    let t = serde_json::from_str(I5_6600).unwrap();
+    let err = topology_contract(&FlappingBrand(0.into(), t)).unwrap_err();
+    assert!(err.contains("brand string is stable"), "{err}");
 }
 
 fn adapter(name: &str, luid: u64) -> GpuAdapter {
@@ -2942,6 +2967,49 @@ fn invalid_topologies_are_rejected_by_the_builder() {
 fn a_fake_without_topology_fails_to_read() {
     let err = FakeSystem::new().topology().read().unwrap_err();
     assert_eq!(err.kind, SysErrorKind::Unsupported);
+}
+
+#[test]
+fn the_brand_string_is_configured_apart_from_the_topology() {
+    // None by default, with or without a topology.
+    assert_eq!(FakeSystem::new().topology().brand(), Ok(None));
+    let sys = FakeSystem::builder()
+        .topology_json(RYZEN_5950X)
+        .build()
+        .unwrap();
+    assert_eq!(sys.topology().brand(), Ok(None));
+    // Raw bytes as given, before or after the topology fixture, also without one.
+    let mut raw = [0xFF; 48];
+    raw[0] = 0x1B;
+    for sys in [
+        FakeSystem::builder()
+            .cpu_brand(raw)
+            .topology_json(RYZEN_5950X)
+            .build(),
+        FakeSystem::builder()
+            .topology_json(I5_6600)
+            .cpu_brand(raw)
+            .build(),
+        FakeSystem::builder().cpu_brand(raw).build(),
+    ] {
+        assert_eq!(sys.unwrap().topology().brand(), Ok(Some(raw)));
+    }
+    let sys = FakeSystem::builder()
+        .cpu_brand(RYZEN_5950X_BRAND)
+        .build()
+        .unwrap();
+    assert_eq!(sys.topology().brand(), Ok(Some(RYZEN_5950X_BRAND)));
+    // A configured error, the topology still reads.
+    let sys = FakeSystem::builder()
+        .topology_json(RYZEN_5950X)
+        .cpu_brand_error(SysErrorKind::AccessDenied)
+        .build()
+        .unwrap();
+    assert_eq!(
+        sys.topology().brand().unwrap_err().kind,
+        SysErrorKind::AccessDenied
+    );
+    assert_eq!(sys.topology().read().unwrap().logical_count(), 32);
 }
 
 #[test]

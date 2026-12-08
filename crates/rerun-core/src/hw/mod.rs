@@ -3,7 +3,9 @@
 //! against (phase 4), and what `rerun system` shows.
 //!
 //! - [`read`] builds a [`SystemProfile`] and never fails as a whole: GPU ([`gpu`]), CPU
-//!   (`sys::Topology`) and OS ([`os`]) are read independently, each a `Result`.
+//!   (`sys::Topology`), the processor name ([`cpu_name`]) and OS ([`os`]) are read
+//!   independently, each a `Result`. The processor name is display only: no `when` key, no
+//!   accessor, never matched on (P5-CPUMAP N-1).
 //! - [`arch`]: the GPU architecture table that maps PCI IDs to an architecture.
 //! - The accessors turn the parts into facts; a fact that could not be read is `Unavailable`
 //!   (a condition on it is `Unknown`), a missing adapter `NoAdapter` and an unknown device
@@ -21,6 +23,7 @@ use std::fmt;
 use crate::sys::{SysError, System};
 
 pub mod arch;
+pub mod cpu_name;
 pub mod gpu;
 pub mod os;
 pub mod sac;
@@ -40,6 +43,8 @@ pub enum ProfileSource {
     Gpu,
     /// The CPU topology (`sys::Topology`).
     CpuTopology,
+    /// The processor brand string (`sys::Topology::brand`).
+    CpuName,
     /// `CurrentBuildNumber` in the registry.
     CurrentBuildNumber,
 }
@@ -49,6 +54,7 @@ impl fmt::Display for ProfileSource {
         f.write_str(match self {
             Self::Gpu => "GPU",
             Self::CpuTopology => "CPU topology",
+            Self::CpuName => "CPU name",
             Self::CurrentBuildNumber => "CurrentBuildNumber",
         })
     }
@@ -79,13 +85,17 @@ impl ProfileError {
     }
 }
 
-/// The system profile: three independently read parts.
+/// The system profile: independently read parts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemProfile {
     /// Hardware graphics adapters.
     pub gpu: Result<GpuProfile, ProfileError>,
     /// CPU topology (system-wide, `RealTime`/`Allocated` CPU Sets excluded, ADR 0010).
     pub cpu: Result<CpuTopology, ProfileError>,
+    /// The processor name from the brand string ([`cpu_name::parse`]), display only (ADR 0015)
+    /// and untrusted (escape it, ADR 0016). `Ok(None)`: the processor reports no brand string,
+    /// or one that is empty after trimming; `Malformed`: one with a byte outside printable ASCII.
+    pub cpu_name: Result<Option<String>, ProfileError>,
     /// Windows build.
     pub os: Result<OsBuild, ProfileError>,
     /// Smart App Control (P4-10): `laa_patch` is planned with a warning while it is not off
@@ -162,9 +172,23 @@ pub fn read(sys: &dyn System, table: Option<&GpuArchTable>) -> SystemProfile {
             .topology()
             .read()
             .map_err(|e| ProfileError::Sys(ProfileSource::CpuTopology, e)),
+        cpu_name: read_cpu_name(sys),
         os: os::read(sys.registry()),
         sac: sac::read(sys.registry()),
         has_table: table.is_some(),
+    }
+}
+
+/// The processor name: `Ok(None)` without a brand string or with one that is empty after
+/// trimming, `Malformed` when [`cpu_name::parse`] refuses an unprintable byte (the bytes are
+/// never shown).
+fn read_cpu_name(sys: &dyn System) -> Result<Option<String>, ProfileError> {
+    match sys.topology().brand() {
+        Err(e) => Err(ProfileError::Sys(ProfileSource::CpuName, e)),
+        Ok(None) => Ok(None),
+        Ok(Some(raw)) => {
+            cpu_name::parse(&raw).map_err(|_| ProfileError::Malformed(ProfileSource::CpuName))
+        }
     }
 }
 

@@ -387,6 +387,7 @@ fn the_helper_system_has_what_the_chain_needs_and_nothing_else() {
     let unsupported = |k| assert_eq!(k, SysErrorKind::Unsupported);
     unsupported(h.gpu().adapters().unwrap_err().kind);
     unsupported(h.topology().read().unwrap_err().kind);
+    unsupported(h.topology().brand().unwrap_err().kind);
     // Readable (two enumerations may see different totals: an installer can add a rule).
     assert!(h.firewall().select(&|_, _| false).unwrap().total > 0);
     let key = RegKey::new(Hive::LocalMachine, RegView::Native, "SOFTWARE");

@@ -7,7 +7,7 @@ use rerun_proto::cpu::{CpuTopology, Llc, LogicalCpu};
 
 use super::arch::{ArchDecl, ArchEntry, DeviceRange, Dx9Path, VkVersion};
 use super::*;
-use crate::sys::fake::FakeSystem;
+use crate::sys::fake::{FakeSystem, RYZEN_5950X_BRAND};
 use crate::sys::{GpuAdapter, SysErrorKind};
 
 const RYZEN_5950X: &str = include_str!("../../../../tests/fixtures/cpu/ryzen9-5950x.json");
@@ -91,6 +91,7 @@ pub(crate) fn synthetic_table() -> GpuArchTable {
 /// The developer machine: 5950X, RX 9070 XT and the Basic Render Driver, build 26300.
 fn dev_machine() -> FakeSystem {
     FakeSystem::builder()
+        .cpu_brand(RYZEN_5950X_BRAND)
         .topology_json(RYZEN_5950X)
         .gpu(rx_9070_xt())
         .gpu(basic_render_driver(true))
@@ -107,6 +108,11 @@ fn developer_machine() {
     assert_eq!(p.cpu_threads(), Fact::Known(32));
     assert_eq!(p.cpu_hybrid(), Fact::Known(false));
     assert_eq!(p.os_build(), Fact::Known(26300));
+    // Set before the topology fixture, which keeps it.
+    assert_eq!(
+        p.cpu_name,
+        Ok(Some("AMD Ryzen 9 5950X 16-Core Processor".to_owned()))
+    );
     assert_eq!(
         p.os,
         Ok(OsBuild {
@@ -467,4 +473,60 @@ fn reading_twice_gives_the_same_profile() {
     let table = GpuArchTable::builtin().unwrap();
     assert_eq!(read(&sys, Some(table)), read(&sys, Some(table)));
     assert_ne!(read(&sys, Some(table)), read(&sys, None));
+}
+
+/// The processor name through the fake brand string: none, a name, refused bytes, a failed
+/// read; each alone, the rest of the profile unchanged.
+#[test]
+fn the_cpu_name_from_the_brand_string() {
+    let base = || {
+        FakeSystem::builder()
+            .topology_json(RYZEN_5950X)
+            .gpu(rx_9070_xt())
+            .os_build(26300, Some(7019))
+    };
+    let p = read(&base().build().unwrap(), None);
+    assert_eq!(p.cpu_name, Ok(None), "a fake reports no brand by default");
+    assert_eq!(p.cpu_threads(), Fact::Known(32));
+
+    let mut intel = [b' '; 48];
+    intel[8..47].copy_from_slice(b"Intel(R) Core(TM) i5-6600 CPU @ 3.30GHz");
+    intel[47] = 0;
+    let p = read(&base().cpu_brand(intel).build().unwrap(), None);
+    assert_eq!(
+        p.cpu_name,
+        Ok(Some("Intel(R) Core(TM) i5-6600 CPU @ 3.30GHz".to_owned()))
+    );
+
+    // Empty after trimming: no name, like no brand leaves.
+    for raw in [[0; 48], [b' '; 48]] {
+        let p = read(&base().cpu_brand(raw).build().unwrap(), None);
+        assert_eq!(p.cpu_name, Ok(None));
+    }
+    // An unprintable byte: refused.
+    let mut hostile = RYZEN_5950X_BRAND;
+    hostile[3] = 0x1B;
+    let mut high = RYZEN_5950X_BRAND;
+    high[40] = 0xE2;
+    for raw in [hostile, high] {
+        let p = read(&base().cpu_brand(raw).build().unwrap(), None);
+        assert_eq!(
+            p.cpu_name,
+            Err(ProfileError::Malformed(ProfileSource::CpuName))
+        );
+        assert_eq!(p.cpu_name.unwrap_err().to_string(), "CPU name: malformed");
+    }
+
+    let p = read(
+        &base()
+            .cpu_brand_error(SysErrorKind::Unsupported)
+            .build()
+            .unwrap(),
+        None,
+    );
+    let e = p.cpu_name.as_ref().unwrap_err();
+    assert_eq!(e.origin(), ProfileSource::CpuName);
+    assert!(e.to_string().starts_with("CPU name: "), "{e}");
+    assert_eq!(p.cpu_threads(), Fact::Known(32));
+    assert_eq!(p.os_build(), Fact::Known(26300));
 }

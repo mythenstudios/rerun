@@ -558,4 +558,20 @@ disallowed-methods = [
   { path = "windows_sys::Win32::System::Com::Urlmon::URLOpenBlockingStreamW", reason = "the network only through rerun-core sys::win::http (ADR 0025)", allow-invalid = true },
   { path = "windows_sys::Win32::System::Com::Urlmon::URLOpenStreamW", reason = "the network only through rerun-core sys::win::http (ADR 0025)", allow-invalid = true },
   { path = "std::thread::available_parallelism", reason = "limited by the process affinity and CPU Sets, not the machine; use sys::Topology (ADR 0010)" },
+  # ADR 0010 amendment P5-CPUMAP: CPUID only in rerun-core's sys::win::cpu (the brand string behind
+  # sys::Topology::brand), one call site with an expect. The x86 paths exist only on the i686
+  # builds (rerun-cpu), the x86_64 paths only on x64 (allow-invalid for both); bans.rs checks on
+  # x64 that the x86_64 ones resolve.
+  { path = "core::arch::x86_64::__cpuid", reason = "CPUID only via rerun-core sys::win::cpu (ADR 0010 amendment P5-CPUMAP)", allow-invalid = true },
+  { path = "core::arch::x86_64::__cpuid_count", reason = "CPUID only via rerun-core sys::win::cpu (ADR 0010 amendment P5-CPUMAP)", allow-invalid = true },
+  { path = "core::arch::x86_64::__get_cpuid_max", reason = "CPUID only via rerun-core sys::win::cpu (ADR 0010 amendment P5-CPUMAP)", allow-invalid = true },
+  { path = "core::arch::x86::__cpuid", reason = "CPUID only via rerun-core sys::win::cpu (ADR 0010 amendment P5-CPUMAP)", allow-invalid = true },
+  { path = "core::arch::x86::__cpuid_count", reason = "CPUID only via rerun-core sys::win::cpu (ADR 0010 amendment P5-CPUMAP)", allow-invalid = true },
+  { path = "core::arch::x86::__get_cpuid_max", reason = "CPUID only via rerun-core sys::win::cpu (ADR 0010 amendment P5-CPUMAP)", allow-invalid = true },
+  { path = "std::arch::x86_64::__cpuid", reason = "CPUID only via rerun-core sys::win::cpu (ADR 0010 amendment P5-CPUMAP)", allow-invalid = true },
+  { path = "std::arch::x86_64::__cpuid_count", reason = "CPUID only via rerun-core sys::win::cpu (ADR 0010 amendment P5-CPUMAP)", allow-invalid = true },
+  { path = "std::arch::x86_64::__get_cpuid_max", reason = "CPUID only via rerun-core sys::win::cpu (ADR 0010 amendment P5-CPUMAP)", allow-invalid = true },
+  { path = "std::arch::x86::__cpuid", reason = "CPUID only via rerun-core sys::win::cpu (ADR 0010 amendment P5-CPUMAP)", allow-invalid = true },
+  { path = "std::arch::x86::__cpuid_count", reason = "CPUID only via rerun-core sys::win::cpu (ADR 0010 amendment P5-CPUMAP)", allow-invalid = true },
+  { path = "std::arch::x86::__get_cpuid_max", reason = "CPUID only via rerun-core sys::win::cpu (ADR 0010 amendment P5-CPUMAP)", allow-invalid = true },
 ]

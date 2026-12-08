@@ -1110,3 +1110,56 @@ fn about_shows_version_build_gpl_and_rerun_s_own_links() {
         assert_eq!(a.repo_url, "https://github.com/mythenstudios/rerun");
     }
 }
+
+/// The processor row (P5-CPUMAP N-1): the name first and escaped, left out without one; the
+/// topology line stays as it was.
+#[test]
+fn vs1_the_processor_row_starts_with_the_escaped_name() {
+    use rerun_core::hw::{self, ProfileError, ProfileSource};
+    use rerun_core::sys::fake::{FakeSystem, RYZEN_5950X_BRAND};
+
+    const RYZEN_5950X: &str = include_str!("../../../../tests/fixtures/cpu/ryzen9-5950x.json");
+    let sys = FakeSystem::builder()
+        .topology_json(RYZEN_5950X)
+        .cpu_brand(RYZEN_5950X_BRAND)
+        .build()
+        .unwrap();
+    let mut p = hw::read(&sys, None);
+    let row = |p: &hw::SystemProfile, lang| super::system(p, None, lang).lines[1].values.clone();
+    for lang in Lang::ALL {
+        let values = row(&p, lang);
+        assert_eq!(values.len(), 2, "{values:?}");
+        assert_eq!(
+            values[0],
+            Value::Shown(escape::text("AMD Ryzen 9 5950X 16-Core Processor").into_owned())
+        );
+        assert!(matches!(&values[1], Value::Text(_)), "{values:?}");
+    }
+    let topology_line = row(&p, Lang::En)[1].clone();
+    // A name that did not come through `cpu_name::parse` is still escaped here.
+    p.cpu_name = Ok(Some("Evil\u{1b}]0;title\u{7}\u{202E}CPU".to_owned()));
+    assert_eq!(
+        row(&p, Lang::En)[0],
+        Value::Shown(escape::text("Evil\u{1b}]0;title\u{7}\u{202E}CPU").into_owned())
+    );
+    assert!(
+        escape::text("Evil\u{1b}]0;title\u{7}\u{202E}CPU")
+            .as_str()
+            .starts_with('"')
+    );
+    // None reported, refused or unreadable: only the topology line.
+    for name in [
+        Ok(None),
+        Err(ProfileError::Malformed(ProfileSource::CpuName)),
+        Err(ProfileError::Sys(
+            ProfileSource::CpuName,
+            rerun_core::sys::SysError::new(
+                rerun_core::sys::SysErrorKind::Unsupported,
+                "brand string",
+            ),
+        )),
+    ] {
+        p.cpu_name = name;
+        assert_eq!(row(&p, Lang::En), std::slice::from_ref(&topology_line));
+    }
+}

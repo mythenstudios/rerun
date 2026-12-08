@@ -3,15 +3,33 @@
 //! Every topology the fake hands out has passed [`CpuTopology::validate`], like the output of
 //! the real parser (ADR 0010). A fake without a configured topology fails `read` instead of
 //! returning an empty one, which no real machine reports.
+//!
+//! The brand string is configured on its own (raw bytes, as `CPUID` returns them, unchecked
+//! like the real ones): without one, `brand` reports none (a processor without the brand
+//! leaves), so a fake never claims a processor name its topology fixture does not have.
 
 use rerun_proto::cpu::CpuTopology;
 
 use crate::sys::{SysError, SysErrorKind, SysResult, Topology};
 
-/// Returns a fixed, validated topology.
-#[derive(Debug, Clone, Default)]
+/// The developer machine's Ryzen 9 5950X as `CPUID` returns it: the name, 12 spaces of right
+/// padding, one NUL (read on that machine, P5-CPUMAP N-1).
+pub const RYZEN_5950X_BRAND: [u8; 48] = *b"AMD Ryzen 9 5950X 16-Core Processor            \0";
+
+/// Returns a fixed, validated topology and fixed brand bytes (or a fixed error).
+#[derive(Debug, Clone)]
 pub struct FakeTopology {
     topology: Option<CpuTopology>,
+    brand: Result<Option<[u8; 48]>, SysErrorKind>,
+}
+
+impl Default for FakeTopology {
+    fn default() -> Self {
+        Self {
+            topology: None,
+            brand: Ok(None),
+        }
+    }
 }
 
 impl FakeTopology {
@@ -22,6 +40,7 @@ impl FakeTopology {
             .map_err(|e| SysError::new(SysErrorKind::Other, format!("cpu fixture: {e}")))?;
         Ok(Self {
             topology: Some(topology),
+            ..Self::default()
         })
     }
 
@@ -31,6 +50,22 @@ impl FakeTopology {
         let topology = serde_json::from_str(json)
             .map_err(|e| SysError::new(SysErrorKind::Other, format!("cpu fixture: {e}")))?;
         Self::new(topology)
+    }
+
+    /// From now on [`Topology::brand`] returns `raw` (`None`: no brand leaves).
+    pub fn set_brand(&mut self, raw: Option<[u8; 48]>) {
+        self.brand = Ok(raw);
+    }
+
+    /// From now on [`Topology::brand`] fails with `kind`.
+    pub fn fail_brand_with(&mut self, kind: SysErrorKind) {
+        self.brand = Err(kind);
+    }
+
+    /// `self` with the brand of `other` (a new topology fixture keeps the configured brand).
+    pub(super) fn with_brand_of(mut self, other: &Self) -> Self {
+        self.brand = other.brand;
+        self
     }
 }
 
@@ -42,5 +77,10 @@ impl Topology for FakeTopology {
                 "fake topology: none configured (FakeSystemBuilder::topology)",
             )
         })
+    }
+
+    fn brand(&self) -> SysResult<Option<[u8; 48]>> {
+        self.brand
+            .map_err(|kind| SysError::new(kind, "fake topology: brand string"))
     }
 }

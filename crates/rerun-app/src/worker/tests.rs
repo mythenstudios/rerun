@@ -127,6 +127,7 @@ fn bare() -> FakeSystemBuilder {
         .windows_layout()
         .dir(INSTALL)
         .topology_json(RYZEN_5950X)
+        .cpu_brand(rerun_core::sys::fake::RYZEN_5950X_BRAND)
 }
 
 /// Steam with app 220 in `G` (an x86 game and an x64 launcher) named `name`, and app 230 that
@@ -716,11 +717,13 @@ fn aw7_the_system_page() {
             "Steam"
         ]
     );
+    // The processor name first (escaped, display only), then the topology.
     assert_eq!(
         lines[1].values,
-        [Value::Text(
-            "32 logical processors \u{b7} 16 cores \u{b7} 2 cache groups".to_owned()
-        )]
+        [
+            Value::Shown(escape::text("AMD Ryzen 9 5950X 16-Core Processor").into_owned()),
+            Value::Text("32 logical processors \u{b7} 16 cores \u{b7} 2 cache groups".to_owned())
+        ]
     );
     assert_eq!(
         lines[4].values,

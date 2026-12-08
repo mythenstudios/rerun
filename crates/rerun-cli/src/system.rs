@@ -1,5 +1,6 @@
 //! `rerun system` (ADR 0016): the system profile (ADR 0015) in four blocks, GPU, CPU, OS and
-//! Conditions. Read-only; rendering is pure.
+//! Conditions. Read-only; rendering is pure. The CPU block starts with the processor name
+//! (P5-CPUMAP N-1): untrusted, escaped, display only (no condition).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -35,6 +36,13 @@ pub fn render<'a>(p: &'a SystemProfile, table_error: Option<&TableError>) -> Vec
     gpu(&mut m, &p.gpu, table_error);
     m.push(Message::Blank);
     m.push(Message::Heading(Heading::Cpu));
+    m.push(match &p.cpu_name {
+        Ok(Some(name)) => Message::CpuName {
+            name: escape::text(name),
+        },
+        Ok(None) => Message::CpuNameNone,
+        Err(e) => Message::CpuNameUnreadable { error: error(e) },
+    });
     match &p.cpu {
         Ok(t) => cpu(&mut m, t),
         Err(e) => m.push(Message::CpuUnreadable { error: error(e) }),

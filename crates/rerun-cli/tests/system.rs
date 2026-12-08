@@ -55,9 +55,23 @@ fn rerun_system_on_this_machine() {
     ] {
         assert!(stdout.contains(&format!("\n  {key}: ")), "{key}: {stdout}");
     }
-    // The topology is read: the summary line has the form "<n> L<k> group(s) ...".
+    // The processor name comes first (x86: every processor Windows 11 runs on reports one),
+    // then the topology: the summary line has the form "<n> L<k> group(s) ...".
     let cpu = stdout.split("CPU\n").nth(1).unwrap();
-    assert!(!cpu.starts_with("  could not read"), "{stdout}");
+    let mut cpu_lines = cpu.lines();
+    let name = cpu_lines.next().unwrap();
+    assert!(
+        name.starts_with("  name: ") && name.len() > "  name: ".len() + 3,
+        "{stdout}"
+    );
+    assert!(
+        name != "  name: not reported by the processor" && !name.starts_with("  could not read"),
+        "{stdout}"
+    );
+    assert!(
+        !cpu_lines.next().unwrap().starts_with("  could not read"),
+        "{stdout}"
+    );
     // Only counts, no names, in the test output.
     eprintln!(
         "rerun system: {} lines, {} GPU lines",

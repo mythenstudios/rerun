@@ -102,13 +102,16 @@ impl Gpu for NoGpu {
     }
 }
 
-/// No CPU topology: `Unsupported`.
+/// No CPU topology and no brand string: `Unsupported`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoTopology;
 
 impl Topology for NoTopology {
     fn read(&self) -> SysResult<CpuTopology> {
         Err(refused("CPU topology"))
+    }
+    fn brand(&self) -> SysResult<Option<[u8; 48]>> {
+        Err(refused("CPU brand string"))
     }
 }
 

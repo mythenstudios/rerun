@@ -1266,19 +1266,26 @@ pub fn system(p: &SystemProfile, steam: Option<usize>, lang: Lang) -> SystemVm {
             }
         }
     }
-    let cpu = match &p.cpu {
-        Err(e) => vec![text(Msg::SysUnreadable), Value::Shown(shown_error(e))],
+    // The processor name first (P5-CPUMAP N-1): untrusted, escaped, display only. Without one
+    // (none reported, refused bytes, a failed read) the line is left out, like an unknown
+    // architecture above; `rerun system` names the reason.
+    let mut cpu: Vec<Value> = match &p.cpu_name {
+        Ok(Some(name)) => vec![Value::Shown(escape::text(name).into_owned())],
+        Ok(None) | Err(_) => Vec::new(),
+    };
+    match &p.cpu {
+        Err(e) => cpu.extend([text(Msg::SysUnreadable), Value::Shown(shown_error(e))]),
         Ok(c) => {
             let mut cores: Vec<(u16, u32)> = c.cpus.iter().map(|l| (l.group, l.core)).collect();
             cores.sort_unstable();
             cores.dedup();
-            vec![text(Msg::SysCpu {
+            cpu.push(text(Msg::SysCpu {
                 threads: c.cpus.len(),
                 cores: cores.len(),
                 groups: c.llcs.len(),
-            })]
+            }));
         }
-    };
+    }
     let os = match &p.os {
         Err(e) => vec![text(Msg::SysUnreadable), Value::Shown(shown_error(e))],
         Ok(b) => vec![match b.ubr {

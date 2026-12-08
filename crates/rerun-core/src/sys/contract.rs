@@ -2955,8 +2955,8 @@ pub fn registry_system_contract(
 }
 
 /// Topology contract: the topology reads, passes [`CpuTopology::validate`] (non-empty, dense
-/// `core`/`llc` numbering, …, ADR 0010) and is the same on a second read. Read-only, so it runs
-/// against the fake and real Windows.
+/// `core`/`llc` numbering, …, ADR 0010) and is the same on a second read; the brand string reads
+/// and is the same on a second read. Read-only, so it runs against the fake and real Windows.
 ///
 /// [`CpuTopology::validate`]: rerun_proto::cpu::CpuTopology::validate
 pub fn topology_contract(topology: &dyn Topology) -> ContractResult {
@@ -2968,6 +2968,12 @@ pub fn topology_contract(topology: &dyn Topology) -> ContractResult {
     ensure(
         ok(topology.read(), "topology read again")? == t,
         "topology is stable across calls",
+    )?;
+    // The brand string's bytes are untrusted and unchecked here (`hw::cpu_name`); only stable.
+    let brand = ok(topology.brand(), "brand read")?;
+    ensure(
+        ok(topology.brand(), "brand read again")? == brand,
+        "brand string is stable across calls",
     )
 }
 

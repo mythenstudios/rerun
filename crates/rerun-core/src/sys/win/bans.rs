@@ -5,9 +5,11 @@
 //! never called, each under its own `#[expect(clippy::disallowed_methods)]`: a dead entry turns
 //! into an unfulfilled expectation, which `clippy -D warnings` rejects.
 //! [`every_banned_item_is_listed_here`] keeps this list and `clippy.toml` in sync. The
-//! `std::env` bans (ADR 0009) and the `std::thread` ban (ADR 0010) are checked the same way
-//! ([`banned_std_env_items_resolve`], [`banned_std_thread_items_resolve`],
-//! [`every_banned_std_env_item_is_listed_here`], [`every_banned_std_thread_item_is_listed_here`]).
+//! `std::env` bans (ADR 0009), the `std::thread` ban (ADR 0010) and the `CPUID` bans (ADR 0010
+//! amendment P5-CPUMAP) are checked the same way ([`banned_std_env_items_resolve`],
+//! [`banned_std_thread_items_resolve`], [`banned_cpuid_items_resolve`],
+//! [`every_banned_std_env_item_is_listed_here`], [`every_banned_std_thread_item_is_listed_here`],
+//! [`every_banned_cpuid_item_is_listed_here`]).
 
 #[test]
 fn banned_windows_sys_items_resolve() {
@@ -2158,25 +2160,103 @@ fn banned_std_thread_items_resolve() {
     let _ = std::thread::available_parallelism;
 }
 
-/// Every `std::<module>::` path in `clippy.toml` is referenced by a test above; returns the
-/// number of such bans.
-fn std_bans_listed(module: &str) -> usize {
+/// The `CPUID` bans (ADR 0010 amendment P5-CPUMAP) resolve, through `core` and `std`. The x86
+/// paths exist only on an x86 target (`allow-invalid` in `clippy.toml`).
+#[test]
+fn banned_cpuid_items_resolve() {
+    #[cfg(target_arch = "x86_64")]
+    {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "ban check: __cpuid must be banned"
+        )]
+        let _ = core::arch::x86_64::__cpuid;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "ban check: __cpuid_count must be banned"
+        )]
+        let _ = core::arch::x86_64::__cpuid_count;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "ban check: __get_cpuid_max must be banned"
+        )]
+        let _ = core::arch::x86_64::__get_cpuid_max;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "ban check: __cpuid must be banned"
+        )]
+        let _ = std::arch::x86_64::__cpuid;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "ban check: __cpuid_count must be banned"
+        )]
+        let _ = std::arch::x86_64::__cpuid_count;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "ban check: __get_cpuid_max must be banned"
+        )]
+        let _ = std::arch::x86_64::__get_cpuid_max;
+    }
+    #[cfg(target_arch = "x86")]
+    {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "ban check: __cpuid must be banned"
+        )]
+        let _ = core::arch::x86::__cpuid;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "ban check: __cpuid_count must be banned"
+        )]
+        let _ = core::arch::x86::__cpuid_count;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "ban check: __get_cpuid_max must be banned"
+        )]
+        let _ = core::arch::x86::__get_cpuid_max;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "ban check: __cpuid must be banned"
+        )]
+        let _ = std::arch::x86::__cpuid;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "ban check: __cpuid_count must be banned"
+        )]
+        let _ = std::arch::x86::__cpuid_count;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "ban check: __get_cpuid_max must be banned"
+        )]
+        let _ = std::arch::x86::__get_cpuid_max;
+    }
+}
+
+/// Every `<prefix>::` path in `clippy.toml` is referenced by a test above; returns the number of
+/// such bans.
+fn bans_listed(prefix: &str) -> usize {
     let toml = include_str!("../../../../../clippy.toml");
     let this = include_str!("bans.rs");
     let mut n = 0;
     for line in toml.lines() {
-        let Some(rest) = line.split(&format!("path = \"std::{module}::")).nth(1) else {
+        let Some(rest) = line.split(&format!("path = \"{prefix}::")).nth(1) else {
             continue;
         };
         let path = rest.split('"').next().unwrap_or_default();
         assert!(
-            this.contains(&format!("let _ = std::{module}::{path};"))
-                || this.contains(&format!("let _ = std::{module}::{path}::<")),
-            "clippy.toml bans std::{module}::{path}, but bans.rs does not check it"
+            this.contains(&format!("let _ = {prefix}::{path};"))
+                || this.contains(&format!("let _ = {prefix}::{path}::<")),
+            "clippy.toml bans {prefix}::{path}, but bans.rs does not check it"
         );
         n += 1;
     }
     n
+}
+
+/// Every `std::<module>::` path in `clippy.toml` is referenced by a test above; returns the
+/// number of such bans.
+fn std_bans_listed(module: &str) -> usize {
+    bans_listed(&format!("std::{module}"))
 }
 
 /// Every `std::env::` path in `clippy.toml` is referenced by the test above.
@@ -2189,6 +2269,14 @@ fn every_banned_std_env_item_is_listed_here() {
 #[test]
 fn every_banned_std_thread_item_is_listed_here() {
     assert_eq!(std_bans_listed("thread"), 1, "std::thread bans");
+}
+
+/// Every `core::arch::` and `std::arch::` path in `clippy.toml` is referenced by
+/// [`banned_cpuid_items_resolve`].
+#[test]
+fn every_banned_cpuid_item_is_listed_here() {
+    assert_eq!(bans_listed("core::arch"), 6, "core::arch bans");
+    assert_eq!(std_bans_listed("arch"), 6, "std::arch bans");
 }
 
 /// Every `windows_sys::` path in `clippy.toml` is referenced by `banned_windows_sys_items_resolve`.

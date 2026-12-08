@@ -11,6 +11,10 @@
 //! retried at most [`RETRIES`] times while Windows reports `ERROR_INSUFFICIENT_BUFFER` (a
 //! processor added in between), capped at [`MAX_BUFFER`]. Only the returned length is handed
 //! on. Both functions are `clippy.toml` bans everywhere else.
+//!
+//! The processor brand string (P5-CPUMAP N-1, ADR 0010 amendment) is the one `CPUID` call site
+//! ([`brand`]): leaves `0x8000_0002..=0x8000_0004`, after leaf `0x8000_0000` says they exist.
+//! `__cpuid` is a safe function (no `unsafe`); it is a `clippy.toml` ban everywhere else.
 
 #![allow(
     unsafe_code,
@@ -147,6 +151,56 @@ pub(super) fn processor_information() -> Result<Vec<u8>, CallError> {
         let code = if ok == 0 { last_error() } else { 0 };
         (ok != 0, returned, code)
     })
+}
+
+/// The highest extended leaf is reported by this leaf.
+const EXT_MAX_LEAF: u32 = 0x8000_0000;
+/// The three brand string leaves, 16 bytes each.
+const BRAND_LEAVES: [u32; 3] = [0x8000_0002, 0x8000_0003, 0x8000_0004];
+
+/// The 48 raw bytes of the processor brand string (`CPUID` leaves `0x8000_0002..=0x8000_0004`,
+/// `EAX`, `EBX`, `ECX`, `EDX` of each, little-endian), `None` when the processor reports a
+/// highest extended leaf below `0x8000_0004` or the target is not x86_64 (`sys::win` builds
+/// only for 64-bit Windows; on ARM64 there is no `CPUID`). Untrusted: a hypervisor answers
+/// `CPUID` with whatever it likes; `hw::cpu_name` checks the bytes.
+pub(super) fn brand() -> Option<[u8; 48]> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        brand_from(cpuid)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        None
+    }
+}
+
+/// `EAX`, `EBX`, `ECX`, `EDX` of one `CPUID` leaf (sub-leaf 0).
+#[cfg(target_arch = "x86_64")]
+fn cpuid(leaf: u32) -> [u32; 4] {
+    // A safe function: every x86_64 processor has `CPUID`; a leaf above the highest one returns
+    // data, never faults.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one CPUID call site (ADR 0010 amendment P5-CPUMAP)"
+    )]
+    let r = core::arch::x86_64::__cpuid(leaf);
+    [r.eax, r.ebx, r.ecx, r.edx]
+}
+
+/// [`brand`] over a `CPUID` source (tests give a fake one). Intel answers a leaf above the
+/// highest with the data of the highest basic leaf, so the highest extended leaf is checked
+/// first.
+#[cfg(target_arch = "x86_64")]
+fn brand_from(cpuid: impl Fn(u32) -> [u32; 4]) -> Option<[u8; 48]> {
+    if cpuid(EXT_MAX_LEAF)[0] < BRAND_LEAVES[2] {
+        return None;
+    }
+    let mut out = [0u8; 48];
+    let words = BRAND_LEAVES.iter().flat_map(|&leaf| cpuid(leaf));
+    for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+        *chunk = word.to_le_bytes();
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -333,5 +387,52 @@ mod tests {
             usize::try_from(u32::from_le_bytes([sets[0], sets[1], sets[2], sets[3]])).unwrap(),
             l::CPU_SET_STRUCT_SIZE
         );
+    }
+
+    /// A fake `CPUID` answering the highest extended leaf `max` and the 5950X's brand string.
+    #[cfg(target_arch = "x86_64")]
+    fn fake_cpuid(max: u32) -> impl Fn(u32) -> [u32; 4] {
+        let mut raw = [0u8; 48];
+        let text = b"AMD Ryzen 9 5950X 16-Core Processor            ";
+        raw[..text.len()].copy_from_slice(text);
+        move |leaf| match leaf {
+            EXT_MAX_LEAF => [max, 0, 0, 0],
+            0x8000_0002..=0x8000_0004 => {
+                let at = usize::try_from(leaf - 0x8000_0002).unwrap() * 16;
+                let word = |i: usize| {
+                    u32::from_le_bytes(raw[at + i * 4..at + i * 4 + 4].try_into().unwrap())
+                };
+                [word(0), word(1), word(2), word(3)]
+            }
+            // What Intel answers above the highest leaf: the highest basic leaf's data.
+            _ => [0x6c65_746e, 0x756e_6547, 0x4965_6e69, 0x0000_0001],
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn brand_reads_the_three_leaves_in_register_order() {
+        let raw = brand_from(fake_cpuid(0x8000_0008)).unwrap();
+        assert_eq!(&raw[..35], b"AMD Ryzen 9 5950X 16-Core Processor");
+        assert_eq!(&raw[35..47], b"            ");
+        assert_eq!(raw[47], 0);
+        assert_eq!(brand_from(fake_cpuid(0x8000_0004)), Some(raw));
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn brand_is_none_below_leaf_0x8000_0004() {
+        for max in [0, 0x0000_0016, 0x8000_0000, 0x8000_0003] {
+            assert_eq!(brand_from(fake_cpuid(max)), None, "{max:#x}");
+        }
+    }
+
+    /// Read-only: the real brand string exists on x86 and is the same on a second read.
+    #[test]
+    fn the_real_brand_is_read() {
+        let raw = brand();
+        #[cfg(target_arch = "x86_64")]
+        assert!(raw.is_some_and(|r| r.iter().any(|b| *b != 0)));
+        assert_eq!(brand(), raw);
     }
 }

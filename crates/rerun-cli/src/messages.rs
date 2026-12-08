@@ -183,6 +183,18 @@ pub enum Message<'a> {
     SeveralAdapters,
 
     // ---------- rerun system: CPU ----------
+    /// The processor name from its brand string (untrusted, escaped; display only).
+    CpuName {
+        /// The name.
+        name: Shown<'a>,
+    },
+    /// The processor reports no brand string.
+    CpuNameNone,
+    /// The brand string could not be read or is not a name.
+    CpuNameUnreadable {
+        /// The error (source and kind, never the bytes).
+        error: Shown<'a>,
+    },
     /// The topology could not be read.
     CpuUnreadable {
         /// The error.
@@ -673,6 +685,11 @@ impl fmt::Display for Message<'_> {
                  else unknown",
             ),
 
+            Self::CpuName { name } => write!(f, "  name: {name}"),
+            Self::CpuNameNone => f.write_str("  name: not reported by the processor"),
+            Self::CpuNameUnreadable { error } => {
+                write!(f, "  could not read the CPU name: {error}")
+            }
             Self::CpuUnreadable { error } => {
                 write!(f, "  could not read the CPU topology: {error}")
             }

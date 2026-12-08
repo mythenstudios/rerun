@@ -1,5 +1,5 @@
-//! [`WinTopology`]: the real CPU topology (ADR 0010). No `unsafe`: the calls are in `cpu`, the
-//! parser in `rerun-proto`.
+//! [`WinTopology`]: the real CPU topology (ADR 0010) and brand string. No `unsafe`: the calls
+//! are in `cpu`, the parsers in `rerun-proto` and `hw::cpu_name`.
 
 use rerun_proto::cpu::CpuTopology;
 
@@ -32,6 +32,11 @@ impl Topology for WinTopology {
             .map_err(|e| call_error("GetLogicalProcessorInformationEx", e))?;
         CpuTopology::from_windows(&sets, &info)
             .map_err(|e| SysError::new(SysErrorKind::Other, format!("cpu topology: {e}")))
+    }
+
+    /// `CPUID` cannot fail; read on every call like the topology.
+    fn brand(&self) -> SysResult<Option<[u8; 48]>> {
+        Ok(cpu::brand())
     }
 }
 
