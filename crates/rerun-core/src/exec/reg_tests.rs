@@ -1377,6 +1377,50 @@ fn r_l9_a_tightened_location_rule_never_blocks_the_revert_of_a_registry_set() {
     }
 }
 
+/// S1-E (ADR 0018 amendment S1, senior-dev S-1): a current location set looser than the
+/// frozen one (a fifth segment below `<Product>`) lets the planner build the slot, but
+/// `Plan::encode` (the planner's last step) refuses it: a plan never holds a slot its own
+/// format could not read back. Bites: without the frozen check of `plan::slot_location` under
+/// the current rules the plan is made.
+#[test]
+fn s1_e_encode_refuses_a_slot_the_frozen_rules_refuse() {
+    use crate::policy::registry::{KNOB_LOCATION, LocationRules};
+    let _reset = Reset(|| KNOB_LOCATION.with(|c| c.set(None)));
+    KNOB_LOCATION.with(|c| {
+        c.set(Some(LocationRules {
+            max_rest: 5,
+            ..LocationRules::FORMAT_1
+        }));
+    });
+    let env = Env::new(finish(reg_base()));
+    let fr = fr(&env.sys);
+    let g = GameDir::open_manual(&env.sys, &fr, Path::new(GAME)).unwrap();
+    let app = app(&env.sys);
+    let main = rel("game.exe");
+    let p = plan_steps(
+        &[step(
+            r"HKCU\Software\New\Prod\a\b\c\d\e",
+            vec![dword("A", 1)],
+        )],
+        &PlanCtx {
+            game: &g,
+            app: Some(&app),
+            steam_app: None,
+            main_exe: Some(&main),
+            reg: RegPolicy.reader(&env.sys),
+            app_path: None,
+            user_data: None,
+        },
+    );
+    // The planner builds the slot with the looser current set and ends with `Plan::encode`,
+    // which holds the frozen set.
+    assert!(
+        matches!(&p, Err(plan::PlanError::Registry { op: 0, .. })),
+        "{:?}",
+        p.map(|p| p.ops.len())
+    );
+}
+
 /// K-L9: decoding a recorded head with the current location rules (as before amendment S1)
 /// fails R-L9 for every tightened rule: the revert and the stacking check are blocked.
 #[test]

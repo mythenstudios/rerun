@@ -20,7 +20,7 @@
 //!   `<Vendor>` not on the deny list (folded); value names printable ASCII without `\ / : %`;
 //!   new values `REG_DWORD`, `REG_QWORD` or a `REG_SZ` of printable ASCII (review M1: no best-fit
 //!   or bidi characters) without `\ / : %` (G1: no paths, no variables), at most 1,024 units.
-//!   The location part (deny list, segment and name rules) is a [`LocationRules`]: the set in
+//!   The location part (deny list, segment and name rules) is a `LocationRules`: the set in
 //!   force now for planning and apply, the set frozen with wire format 1 for reading a slot
 //!   from the wire, so a recorded head stays revertable when a later version tightens the
 //!   current set (ADR 0018 amendment S1).
@@ -88,8 +88,12 @@ pub const MAX_NAME: usize = 128;
 pub const MAX_REST: usize = 4;
 /// Longest `REG_SZ` of a game value in UTF-16 units.
 pub const MAX_SZ_UTF16: usize = 1_024;
-/// Characters a game value name and its string data may not hold (G1: no path, no variable).
+/// Characters the string data of a new game value may not hold (G1: no path, no variable; a
+/// rule for new values).
 pub const NOT_IN_TEXT: [char; 4] = ['\\', '/', ':', '%'];
+/// Characters a game value name may not hold (G1; a location rule, kept apart from
+/// [`NOT_IN_TEXT`] so tightening one never tightens the other).
+pub const NOT_IN_NAME: [char; 4] = ['\\', '/', ':', '%'];
 
 /// The location rules of a `GameValue` slot: which keys and value names it may name (ADR 0018
 /// amendment S1, which closes the location half of open point S1).
@@ -111,17 +115,17 @@ pub const NOT_IN_TEXT: [char; 4] = ['\\', '/', ':', '%'];
 /// gets a field of its own, whose value in [`LocationRules::FORMAT_1`] allows what format 1
 /// allowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LocationRules {
+pub(crate) struct LocationRules {
     /// `<Vendor>` names a game key may not use (compared folded).
-    pub vendor_deny: &'static [&'static str],
+    pub(crate) vendor_deny: &'static [&'static str],
     /// Longest key segment.
-    pub max_segment: usize,
+    pub(crate) max_segment: usize,
     /// Most segments of a game key below `<Product>`.
-    pub max_rest: usize,
+    pub(crate) max_rest: usize,
     /// Longest value name.
-    pub max_name: usize,
+    pub(crate) max_name: usize,
     /// Characters a value name may not hold (G1).
-    pub not_in_name: &'static [char],
+    pub(crate) not_in_name: &'static [char],
 }
 
 /// The vendor deny list of wire format 1, frozen (never edited: [`VENDOR_DENY`] is the one a
@@ -142,16 +146,16 @@ const FORMAT_1_VENDOR_DENY: [&str; 11] = [
 
 impl LocationRules {
     /// The rules in force now (planning, a Topo, encode, the apply's decode).
-    pub const CURRENT: Self = Self {
+    pub(crate) const CURRENT: Self = Self {
         vendor_deny: &VENDOR_DENY,
         max_segment: MAX_SEGMENT,
         max_rest: MAX_REST,
         max_name: MAX_NAME,
-        not_in_name: &NOT_IN_TEXT,
+        not_in_name: &NOT_IN_NAME,
     };
 
     /// The rules of wire format 1, frozen: never edited. A slot on the wire is read by them.
-    pub const FORMAT_1: Self = Self {
+    pub(crate) const FORMAT_1: Self = Self {
         vendor_deny: &FORMAT_1_VENDOR_DENY,
         max_segment: 64,
         max_rest: 4,
@@ -161,8 +165,10 @@ impl LocationRules {
 
     /// Everything `self` allows, `frozen` allows too: `self` denies every vendor `frozen`
     /// denies (folded), its limits are no higher, and it forbids every character `frozen`
-    /// forbids in a value name.
-    pub fn no_looser_than(&self, frozen: &Self) -> bool {
+    /// forbids in a value name. Checked by test S1-N; enforced at run time by `plan::check`,
+    /// which holds the frozen set on encode and apply.
+    #[cfg(test)]
+    pub(crate) fn no_looser_than(&self, frozen: &Self) -> bool {
         frozen
             .vendor_deny
             .iter()
@@ -237,14 +243,14 @@ fn unfolded_deny() -> bool {
     false
 }
 
-/// `s` holds one of `chars` (G1: [`NOT_IN_TEXT`] for new string data, the rule set's
-/// `not_in_name` for a value name).
-fn path_like(s: &str, chars: &[char]) -> bool {
+/// The first character of `s` that is one of `chars` (G1: [`NOT_IN_TEXT`] for new string
+/// data, the rule set's `not_in_name` for a value name).
+fn path_char(s: &str, chars: &[char]) -> Option<char> {
     #[cfg(test)]
     if KNOB_NO_CONTENT_RULE.with(std::cell::Cell::get) {
-        return false;
+        return None;
     }
-    s.contains(chars)
+    s.chars().find(|c| chars.contains(c))
 }
 
 fn denied(what: impl fmt::Display, why: &'static str) -> RegPolicyError {
@@ -319,10 +325,10 @@ impl AsciiName {
         if let Some(why) = ascii_rule(s) {
             return Err(denied(format!("{s:?}"), why));
         }
-        if path_like(s, r.not_in_name) {
+        if let Some(c) = path_char(s, r.not_in_name) {
             return Err(denied(
-                format!("{s:?}"),
-                "no path or variable characters (\\ / : %)",
+                format!("{s:?} ({c:?})"),
+                "a character a value name may not hold (no path or variable characters)",
             ));
         }
         Ok(Self(s.to_owned()))
@@ -404,10 +410,10 @@ impl GameKey {
 /// `{"compat_layers":{"root":0,"exe":"…"}}`, `{"gpu_preference":{…}}`. Deserialising goes
 /// through the checks of [`AsciiSeg`], [`AsciiName`], [`GameKey`] and `RelPath::parse`
 /// (amendment P2-9) with the location rules frozen with the wire format
-/// ([`LocationRules::FORMAT_1`], amendment S1): a manipulated journal cannot name a key the
+/// (`LocationRules::FORMAT_1`, amendment S1): a manipulated journal cannot name a key the
 /// rules of its format refuse, and a rule tightened since does not make a recorded slot
-/// unreadable. The rules in force now are [`RegSlot::meets`] with
-/// [`LocationRules::CURRENT`] (`plan::check`, current rules only).
+/// unreadable. The rules in force now are `RegSlot::meets` with `LocationRules::CURRENT`
+/// (`plan::check`, current rules only).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "SlotWire", into = "SlotWire")]
 pub enum RegSlot {
@@ -700,7 +706,7 @@ impl RegPolicy {
                         // into `: \ /` for an ANSI reader, bidi and format characters pass
                         // `is_control`: printable ASCII only, like the value names.
                         Err(denied(what(), "a REG_SZ holds printable ASCII only"))
-                    } else if path_like(s, &NOT_IN_TEXT) {
+                    } else if path_char(s, &NOT_IN_TEXT).is_some() {
                         Err(denied(
                             what(),
                             "no path or variable characters (\\ / : %) in a REG_SZ",
