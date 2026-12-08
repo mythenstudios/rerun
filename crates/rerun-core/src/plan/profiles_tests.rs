@@ -551,3 +551,24 @@ fn lm_p5_a_watch_target_is_the_main_executable_under_the_current_rules() {
     crate::plan::profile_knob::allow_watch_target_anywhere(false);
     assert!(bitten, "K-LW1: the knob turns the target rule off");
 }
+
+#[test]
+fn lm_p6_a_pick_is_previewed_as_a_pick_never_as_a_rule() {
+    // P5-CPUMAP K-1 (ADR 0033): core plans no pick yet; a profile with one is shown as it is.
+    use rerun_proto::cpu::pick::{CpuPick, Layout};
+    let mut prof = proto::decode(&profile_bytes(&format!(r"{GAME}\game.exe"), 8)).unwrap();
+    prof.cpu = Some(CpuLimit::Pick(CpuPick {
+        group: 0,
+        mask: 0xFFFC,
+        mode: Mode::Hard,
+        layout: Layout(0x991d_d876_c95e_1653),
+    }));
+    let mut p = lm_plan();
+    set_content(&mut p, inline(proto::encode(&prof).unwrap()));
+    let text = preview(&p).to_string();
+    assert!(
+        text.contains("     cpu pick group 0, mask 0xfffc, mode hard, layout 991dd876c95e1653\n"),
+        "{text}"
+    );
+    assert!(!text.contains("max_threads"), "{text}");
+}

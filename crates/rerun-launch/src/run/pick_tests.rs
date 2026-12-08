@@ -307,6 +307,23 @@ fn another_layout_starts_steams_command_unchanged_and_says_layout_changed() {
 }
 
 #[test]
+fn a_pick_beyond_the_new_layout_is_layout_changed_not_selection_empty() {
+    // CPU 16 to 31 of the zen3 machine; with SMT off only indices 0..16 exist. The layout is
+    // compared first: `layout_changed`, never `selection_empty`.
+    let mut os = fake(&pick_profile(0xFFFF_0000, Mode::Hard, None));
+    os.topology = Ok(zen3_smt_off());
+    assert_eq!(rule_of(&run(&os)), Rule::Skipped(Skip::LayoutChanged));
+    assert!(matches!(
+        written_one(&os).outcome,
+        Outcome::Skipped {
+            reason: SkipReason::LayoutChanged,
+            ..
+        }
+    ));
+    assert_eq!(os.calls()[2], unchanged_spawn());
+}
+
+#[test]
 fn the_skip_reasons_of_a_pick() {
     assert_eq!(
         Skip::LayoutChanged.reason(),

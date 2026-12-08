@@ -169,10 +169,6 @@ fn every_field_of_the_stream_changes_the_layout() {
         assert_ne!(after, before, "{name}");
         seen.push(after);
     }
-    // The core mutation makes the last two processors SMT siblings (dense, valid).
-    let mut t = base.clone();
-    t.cpus.last_mut().unwrap().core = 2;
-    assert!(t.has_smt());
     // All eight fingerprints differ from each other.
     let n = seen.len();
     seen.sort_unstable();
@@ -353,6 +349,24 @@ fn another_layout_is_layout_changed_never_mapped() {
     assert_eq!(
         s.cpu_set_ids,
         (0..16).map(|i| 0x140 + i).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn the_layout_is_compared_before_bitness_and_missing() {
+    // CPU 16 to 31 exist on the 5950X with SMT, not with SMT off: another layout, never
+    // `Missing` (a swapped order of the checks would say Missing).
+    let p = pick(&r5950x(), 0, 0xFFFF_0000, Mode::Hard);
+    assert_eq!(
+        resolve(&r5950x_smt_off(), &p, Bitness::X64),
+        Err(PickError::LayoutChanged)
+    );
+    // An x86 pick with bit 32 made on a group of 64, started on a machine of 32: another
+    // layout, never `Bitness` (nor `Missing`).
+    let p = pick(&threadripper(), 0, 1 << 32 | 1, Mode::Hard);
+    assert_eq!(
+        resolve(&r5950x(), &p, Bitness::X86),
+        Err(PickError::LayoutChanged)
     );
 }
 

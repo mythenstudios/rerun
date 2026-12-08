@@ -421,7 +421,6 @@ fn old(o: &FileState) -> (String, u64, String) {
     (hex32::to_string(&o.sha256), o.len, rhs(&o.attrs))
 }
 
-/// The CPU rule in the words of `docs/02-topo-format.md`.
 /// The CPU limit of a decoded profile in words: a rule's fields, or a hand pick's group, mask,
 /// mode and layout as the profile holds them. Core plans no pick before slice K-2 (ADR 0033);
 /// a profile with one is shown as it is, never as a rule.
@@ -441,6 +440,7 @@ fn limit_words(c: &CpuLimit) -> String {
     }
 }
 
+/// The CPU rule in the words of `docs/02-topo-format.md`.
 fn cpu_words(r: &CpuRule) -> String {
     let max = r
         .max_threads

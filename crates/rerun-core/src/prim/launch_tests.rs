@@ -766,6 +766,20 @@ fn lv1_the_rule_on_this_machine() {
         on_this_machine(Ok(topo(RYZEN_5950X)), &p).selection,
         Err(MachineWhy::NoRule)
     );
+    // A hand pick (P5-CPUMAP K-1, ADR 0033) is not a rule: shown as none until slice K-2 words
+    // it with its layout check, never as the selection of a rule.
+    let mut p = profile(any, Bitness::X64);
+    p.cpu = Some(rerun_proto::cpu::rule::CpuLimit::Pick(
+        rerun_proto::cpu::pick::CpuPick {
+            group: 0,
+            mask: 0xFFFC,
+            mode: Mode::Hard,
+            layout: rerun_proto::cpu::pick::layout(&topo(RYZEN_5950X)).unwrap(),
+        },
+    ));
+    let v = on_this_machine(Ok(topo(RYZEN_5950X)), &p);
+    assert_eq!(v.selection, Err(MachineWhy::NoRule));
+    assert!(!v.x86_capped);
 }
 
 #[test]
