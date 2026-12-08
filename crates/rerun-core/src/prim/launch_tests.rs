@@ -214,7 +214,7 @@ fn lp1_a_launcher_entry_with_an_i386_game_or_launcher_is_x86() {
     let p = plan_lm(&sys, &one(s), "game.exe").unwrap();
     let pr = profile_of(&p);
     assert_eq!(pr.method, Method::Direct);
-    assert_eq!(pr.cpu.unwrap().mode, Mode::Soft);
+    assert_eq!(pr.cpu.unwrap().mode(), Mode::Soft);
     assert!(pr.priority.is_some());
     // A priority-only profile.
     let mut s = spec("game.exe");
@@ -679,7 +679,7 @@ fn profile(rule: CpuRuleSpec, bitness: Bitness) -> LaunchProfile {
         bitness,
         priority: None,
         watch_timeout_s: WATCH_TIMEOUT_S,
-        cpu: Some(rule.rule().unwrap()),
+        cpu: Some(rerun_proto::cpu::rule::CpuLimit::Rule(rule.rule().unwrap())),
         run: None,
         args: Vec::new(),
     }
@@ -1121,7 +1121,7 @@ fn lx1_exclude_first_is_written_as_format_3_and_a_revert_restores_the_first_prof
     );
     let pr = profile_of(&p);
     assert_eq!(
-        pr.cpu.unwrap().exclude_first,
+        pr.cpu.unwrap().rule().unwrap().exclude_first,
         Some(rerun_proto::cpu::rule::ExcludeFirst::Thread)
     );
     let (pv, _) = shown_of(&p);
@@ -1150,7 +1150,13 @@ fn lx1_exclude_first_is_written_as_format_3_and_a_revert_restores_the_first_prof
     let back = try_read_abs(&env.sys, &name).unwrap();
     assert_eq!(back, v1);
     assert_eq!(
-        proto::decode(&back).unwrap().cpu.unwrap().exclude_first,
+        proto::decode(&back)
+            .unwrap()
+            .cpu
+            .unwrap()
+            .rule()
+            .unwrap()
+            .exclude_first,
         None
     );
     assert_eq!(env.revert(&t1).unwrap().closed, Some(Closing::Reverted));

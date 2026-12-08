@@ -1222,3 +1222,106 @@ fn w16_invariants_hold_for_mixed_scenarios() {
         }
     }
 }
+
+// ---- P5-CPUMAP (K-1): `watch` with a hand pick (ADR 0033) ----
+
+/// The `watch` profile with a pick of CPU 2 to 15 made on the zen3 topology of `fake`.
+fn wpick(mode: rerun_proto::cpu::rule::Mode) -> LaunchProfile {
+    use rerun_proto::cpu::pick::{CpuPick, layout};
+    LaunchProfile {
+        cpu: Some(rerun_proto::cpu::rule::CpuLimit::Pick(CpuPick {
+            group: 0,
+            mask: 0xFFFC,
+            mode,
+            layout: layout(&super::tests::zen3()).unwrap(),
+        })),
+        ..wprofile(None, Some(Priority::High))
+    }
+}
+
+#[test]
+fn a_pick_is_set_on_the_found_target_like_a_rule() {
+    let os = wfake(&wpick(Mode::Hard), after(1, vec![game(5000)]));
+    let r = go(&os, T120);
+    let hard_14 = Applied {
+        mode: Mode::Hard,
+        threads: 14,
+        of: 32,
+    };
+    assert_eq!(
+        parts(&r),
+        (
+            applied(Some(hard_14), Some(Priority::High)),
+            Some(Check::Ok),
+            None,
+            42
+        )
+    );
+    let ga = crate::os::GroupAffinity {
+        group: 0,
+        mask: 0xFFFC,
+    };
+    assert!(
+        os.calls()
+            .contains(&Call::AttachJob(3, ga, JOB_LIMIT_BREAKAWAY_OK))
+    );
+    assert_eq!(
+        outcome(&os),
+        Outcome::Applied {
+            cpu: Some(result::AppliedCpu {
+                mode: Mode::Hard,
+                threads: 14,
+                of: 32
+            }),
+            priority: Some(Priority::High),
+            check: Check::Ok,
+        }
+    );
+    // Soft: the CPU Sets of CPU 2 to 15 on the target.
+    let os = wfake(&wpick(Mode::Soft), after(0, vec![game(5000)]));
+    go(&os, T120);
+    let ids: Vec<u32> = (2..16).map(|i| 0x100 + i).collect();
+    assert_eq!(sets(&os).last(), Some(&Call::CpuSets(3, ids)));
+}
+
+#[test]
+fn a_pick_on_another_layout_is_layout_changed_without_a_search() {
+    // The topology swapped (SMT off: 16 cores, indices 0..16 still exist).
+    let mut os = wfake(&wpick(Mode::Hard), after(0, vec![game(5000)]));
+    let mut t = super::tests::zen3();
+    t.cpus.retain(|c| c.index % 2 == 0);
+    for (n, c) in t.cpus.iter_mut().enumerate() {
+        c.index = u8::try_from(n).unwrap();
+        c.cpu_set_id = 0x100 + u32::try_from(n).unwrap();
+    }
+    os.topology = Ok(t);
+    let r = run(&os);
+    assert_eq!(parts(&r), (skipped(Skip::LayoutChanged), None, None, 42));
+    // Steam's command unchanged, no search, nothing set, one result before the wait.
+    assert_eq!(snapshots(&os), 0);
+    assert!(sets(&os).is_empty());
+    assert_eq!(
+        os.calls(),
+        [
+            Call::ReadProfile(id()),
+            Call::Topology,
+            Call::Spawn {
+                app: GAME.to_owned(),
+                line: tail(),
+                spawn: Spawn::UNCHANGED,
+            },
+            Call::WriteResult(id()),
+            Call::Wait(1),
+        ]
+    );
+    let w = os.written.borrow();
+    let res = result::decode(&w[0]).unwrap();
+    assert_eq!(res.method, Some(Method::Watch));
+    assert!(matches!(
+        res.outcome,
+        Outcome::Skipped {
+            reason: SkipReason::LayoutChanged,
+            ..
+        }
+    ));
+}

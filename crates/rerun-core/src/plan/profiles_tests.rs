@@ -6,7 +6,7 @@
 //! `watch` profile's target is root 0's main executable and at most 259 units, `Rules::Current`
 //! only, with the control K-LW1.
 
-use rerun_proto::cpu::rule::{Bitness, CpuRule, Mode, Prefer};
+use rerun_proto::cpu::rule::{Bitness, CpuLimit, CpuRule, Mode, Prefer};
 use rerun_proto::profile::{self as proto, LaunchProfile, Method};
 
 use super::super::{
@@ -33,7 +33,7 @@ pub(crate) fn profile_bytes(start: &str, max: u16) -> Vec<u8> {
         bitness: Bitness::X64,
         priority: None,
         watch_timeout_s: 120,
-        cpu: Some(CpuRule {
+        cpu: Some(CpuLimit::Rule(CpuRule {
             max_threads: Some(max),
             prefer: Prefer::Any,
             single_l3: false,
@@ -41,7 +41,7 @@ pub(crate) fn profile_bytes(start: &str, max: u16) -> Vec<u8> {
             smt: true,
             mode: Mode::Hard,
             exclude_first: None,
-        }),
+        })),
         run: None,
         args: Vec::new(),
     })

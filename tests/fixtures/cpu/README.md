@@ -23,6 +23,7 @@ A real machine is stored **raw** as `<cpu>.raw.json` next to its expected parsed
 | File | System | Source |
 |---|---|---|
 | `ryzen9-5950x.raw.json`, `ryzen9-5950x.json` | 2 CCDs × 8 cores × 2 threads, 32 MiB L3 each, CPU Set IDs `0x100`–`0x11F` | Real dump, Windows 11 build 26300.9711 (2026-11-05). |
+| `ryzen9-5950x-smt-off.json` | **Synthetic.** The 5950X with SMT off in the firmware: 2 CCDs × 8 cores × 1 thread, 32 MiB L3 each, indices 0–15 across both CCDs | Derived from the 5950X dump (the first thread of each core, renumbered in order, CPU Set IDs `0x100`–`0x10F`); indices 0–15 still exist but mean other processors, so a hand pick made with SMT on must not apply (ADR 0033). A dump replaces it when measured. |
 | `i5-6600.json` | 4 cores, no SMT, 6 MiB L3 | Built from the datasheet. |
 | `ryzen9-7950x3d.json` | 2 CCDs × 8 cores × 2 threads; CCD 0 96 MiB L3 (V-Cache), CCD 1 32 MiB | Built from the datasheet. |
 | `ryzen9-9950x3d2.json` | 2 CCDs × 8 cores × 2 threads, 96 MiB L3 each | Built from reviews (docs/03 sources). |
@@ -38,5 +39,7 @@ A real machine is stored **raw** as `<cpu>.raw.json` next to its expected parsed
 | `zen6-12c.json` | **Synthetic.** 2 CCDs × 12 cores × 2 threads, 48 MiB L3 each | Unreleased; shape from leaks (docs/03 sources). |
 
 Every fixture except the real dump uses CPU Set IDs `0x100 + n` in `(group, index)` order and puts the threads of a core next to each other; a dump replaces the fixture when the hardware is available.
+
+`crates/rerun-core/tests/cpu_layout.rs` pins the layout fingerprint (`rerun_proto::cpu::pick::layout`, procedure v1, part of launch profile format 3) of every fixture as a fixed hex value: a new fixture needs its value there, and a changed value means the procedure changed, which needs a new profile format (ADR 0033).
 
 `select.golden` is the snapshot of the CPU rule selection on every fixture (ADR 0022): `crates/rerun-core/tests/cpu_select.rs` compares it and, on a difference, writes the new snapshot to `target/cpu-select.golden` for review. A new fixture therefore needs a reviewed snapshot in the same commit.

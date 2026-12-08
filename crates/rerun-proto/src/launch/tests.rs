@@ -104,6 +104,7 @@ fn all_reasons() -> Vec<SkipReason> {
         R::TopologyUnavailable,
         R::TopologyInvalid,
         R::SelectionEmpty,
+        R::LayoutChanged,
         R::MaskTooWide,
         R::Mismatch,
         R::ElevationRequired,
@@ -223,7 +224,7 @@ fn all_outcomes() -> Vec<Outcome> {
 #[test]
 fn every_outcome_round_trips() {
     let outcomes = all_outcomes();
-    assert_eq!(outcomes.len(), 75 + 42 * 5 * 4 + 12);
+    assert_eq!(outcomes.len(), 75 + 43 * 5 * 4 + 12);
     for outcome in outcomes {
         for (unix_s, method) in [
             (0, None),
@@ -1093,4 +1094,34 @@ fn mutated_run_results_never_decode_to_something_else() {
         }
     }
     assert!(accepted > 0, "no mutation decoded");
+}
+
+#[test]
+fn layout_changed_round_trips_with_either_method() {
+    // ADR 0022 amendment P5-CPUMAP: the pick was made on another layout; Steam's command started
+    // unchanged.
+    for (method, name) in [(Method::Direct, "direct"), (Method::Watch, "watch")] {
+        let r = LaunchResult {
+            method: Some(method),
+            ..watch_skipped(SkipReason::LayoutChanged, None)
+        };
+        let text = String::from_utf8(encode(&r).unwrap()).unwrap();
+        let want = with_line(GOLDEN_SKIPPED, 4, "rule=skipped:layout_changed")
+            .replace("rule_child=not_confirmed:258", "rule_child=none")
+            + &format!(
+                "method={name}
+"
+            );
+        assert_eq!(text, want);
+        assert_eq!(decode(text.as_bytes()).unwrap(), r);
+    }
+    let r = SkipReason::LayoutChanged;
+    assert_eq!(r.to_string(), "layout_changed");
+    assert_eq!(r.code(), None);
+    assert_eq!(SkipReason::parse("layout_changed", Some(0)), None);
+    assert!(!r.watch_only());
+    assert_eq!(
+        err(with_line(GOLDEN_SKIPPED, 4, "rule=skipped:layout_changed:0").as_bytes()),
+        at(4, ResultErrorKind::BadValue { key: "rule" })
+    );
 }

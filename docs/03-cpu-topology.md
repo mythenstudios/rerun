@@ -4,6 +4,8 @@
 
 Topos speak in **rules**, not in thread numbers. Rerun reads the topology from Windows at launch and translates the rule to the CPU at hand. A CPU database is needed only for genuine exceptions.
 
+**The one bound exception: a hand pick (ADR 0033).** In the user's own settings an expert may pick logical processors of one group by hand. A thread number means something else on every machine (and on the same machine after SMT or cores are switched in the firmware), so a pick is bound to the **processor layout** it was made on: the profile stores its fingerprint (`rerun_proto::cpu::pick::layout`, procedure v1, part of launch profile format 3), and `rerun-launch` applies the pick only while the live layout is the same; otherwise the game starts unchanged (`layout_changed`, docs/04) and the pick has to be made again. A pick is never mapped onto another layout and never appears in a Topo (the catalogue has no field for it). Unlike a rule it may include LP E-cores (D2 b). The format and the shim exist since slice K-1; planning a pick (CLI, app map) follows in K-2 and K-3.
+
 ## Data source
 
 Two Windows calls, parsed together (ADR 0010):
@@ -125,7 +127,7 @@ Thread tiles grouped by topology: one row per L3 group or core type, SMT sibling
 
 `tests/fixtures/cpu/` (see its `README.md`). A real machine is stored **raw**: `<cpu>.raw.json` (format 1) holds the bytes of both calls as hex, next to it `<cpu>.json` is the expected parsed `CpuTopology`; a test parses the raw file and compares. Machines without a dump are parsed-only fixtures (`CpuTopology` JSON, validated). Parser edge cases are byte records built in the `rerun-proto` tests.
 
-Present: `ryzen9-5950x.raw.json` + `ryzen9-5950x.json` (2 CCD, 32 T, real dump, Windows 11 build 26300), and built from datasheets or announcements (the README lists the assumptions each one makes until a dump exists): `i5-6600.json`, `ryzen9-7950x3d.json`, `ryzen9-9950x3d2.json` (equal V-Cache, tie-break), `ryzen7-3700x.json` (Zen 2, two CCX per CCD), `ryzen-ai-9-hx370.json` (Zen 5 + Zen 5c), `i9-14900k.json`, `core-ultra-9-285k.json`, `core-ultra-7-155h.json` (LP-E), `core-ultra-7-258v.json` (Lunar Lake, LP-E), `core-ultra-x9-388h.json` (Panther Lake, E and LP-E in one class), `threadripper-7980x.json` (two groups of 64). Synthetic, until real hardware exists: `nova-lake-2tile.json` (two compute tiles), `zen6-12c.json` (12 cores per CCD).
+Present: `ryzen9-5950x.raw.json` + `ryzen9-5950x.json` (2 CCD, 32 T, real dump, Windows 11 build 26300), and built from datasheets or announcements (the README lists the assumptions each one makes until a dump exists): `i5-6600.json`, `ryzen9-7950x3d.json`, `ryzen9-9950x3d2.json` (equal V-Cache, tie-break), `ryzen7-3700x.json` (Zen 2, two CCX per CCD), `ryzen-ai-9-hx370.json` (Zen 5 + Zen 5c), `i9-14900k.json`, `core-ultra-9-285k.json`, `core-ultra-7-155h.json` (LP-E), `core-ultra-7-258v.json` (Lunar Lake, LP-E), `core-ultra-x9-388h.json` (Panther Lake, E and LP-E in one class), `threadripper-7980x.json` (two groups of 64). Synthetic, until real hardware exists: `nova-lake-2tile.json` (two compute tiles), `zen6-12c.json` (12 cores per CCD), `ryzen9-5950x-smt-off.json` (the 5950X dump with SMT off: indices 0–15 still exist but mean 16 cores on both CCDs, the case a hand pick must not survive). `crates/rerun-core/tests/cpu_layout.rs` pins the layout fingerprint of every fixture; a changed value is a changed profile format.
 
 ## Sources (checked 2026-11-05)
 

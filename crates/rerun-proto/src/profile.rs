@@ -14,7 +14,7 @@
 //! bitness=x64                         x86 | x64 (x86 if a program of the chain is i386)
 //! priority=none                       none | normal | above_normal | high
 //! watch_timeout_s=120                 1..=120
-//! cpu=rule                            none | rule; with rule the seven cpu.* lines follow
+//! cpu=rule                            none | rule | pick; with rule the seven cpu.* lines follow
 //! cpu.prefer=performance              performance | any
 //! cpu.single_l3=true                  true | false
 //! cpu.prefer_l3=none                  none | largest
@@ -26,10 +26,28 @@
 //! args=-dx9 +fullscreen=1             none | 1..=8 arguments joined by one space
 //! ```
 //!
+//! With `cpu=pick` (ADR 0022 amendment P5-CPUMAP, ADR 0033) four other `cpu.*` lines take the
+//! place of the seven rule lines, a hand pick of logical processors bound to the processor
+//! layout it was made on:
+//!
+//! ```text
+//! cpu=pick
+//! cpu.group=0                         0..=65535, canonical decimal
+//! cpu.mask=fffc                       1..=16 lower-case hex digits, no leading zero, not 0
+//! cpu.mode=hard                       hard | soft
+//! cpu.layout=0123456789abcdef         exactly 16 lower-case hex digits (layout procedure v1)
+//! ```
+//!
+//! With `bitness=x86` the mask has no bit at index 32 or above (`PickBeyondX86`). Whether the
+//! group and the processors exist is decided by the layout at the start
+//! ([`crate::cpu::pick::resolve`]), never by the codec. The layout procedure v1
+//! ([`crate::cpu::pick`]) is part of format 3: changing it means a new format.
+//!
 //! Format 1 (ADR 0022 D1) is format 3 without `cpu.exclude_first`, `run` and `args`; format 2
 //! (amendment P4-13) is format 1 with `cpu=rule` required and `cpu.exclude_first`
-//! (`thread`/`core`) after `cpu.max_threads`. The reader takes all three, so a revert can
-//! restore a profile an earlier build wrote; the writer emits format 3 only.
+//! (`thread`/`core`) after `cpu.max_threads`; neither knows `cpu=pick` (`BadValue` of `cpu`).
+//! The reader takes all three, so a revert can restore a profile an earlier build wrote; the
+//! writer emits format 3 only.
 //!
 //! Format 3 rules beyond the key grammar (amendment P5-OE): `run` is a path like `start`,
 //! ending in `.exe`, not `start`, in **the same folder** as `start` (both byte for byte equal
@@ -46,7 +64,10 @@
 use std::fmt;
 
 use crate::cpu::MAX_LOGICAL_CPUS;
-use crate::cpu::rule::{Bitness, CpuRule, ExcludeFirst, Mode, Prefer, PreferL3};
+use crate::cpu::pick::{CpuPick, Layout};
+use crate::cpu::rule::{
+    Bitness, CpuLimit, CpuRule, ExcludeFirst, Mode, Prefer, PreferL3, X86_INDEX_LIMIT,
+};
 
 /// The format [`encode`] writes, for every profile (ADR 0022 amendment P5-OE).
 pub const PROFILE_FORMAT: u32 = 3;
@@ -191,8 +212,8 @@ pub struct LaunchProfile {
     pub priority: Option<Priority>,
     /// How long `watch` searches for `target`, `1..=120` seconds (kept for `direct` too).
     pub watch_timeout_s: u16,
-    /// CPU rule, if any.
-    pub cpu: Option<CpuRule>,
+    /// CPU limit, if any: a rule, or (format 3, `cpu=pick`) a hand pick.
+    pub cpu: Option<CpuLimit>,
     /// The exe the shim starts instead of `start` when Steam's first argument is `start`
     /// (format 3): canonical, `.exe`, in the folder of `start`, not `start`; `direct` only.
     pub run: Option<String>,
@@ -254,6 +275,9 @@ pub enum ProfileErrorKind {
     RunNotInStartFolder,
     /// `args` with `method=watch` (the shim appends them only for `direct`).
     ArgsNeedDirect,
+    /// `cpu=pick` with `bitness=x86` and a mask bit at index 32 or above (a 32-bit process
+    /// addresses indices below 32 only, ADR 0022 B6).
+    PickBeyondX86,
     /// [`encode`] only: the bytes would decode to another profile (never for a correct codec).
     NotCanonical,
 }
@@ -309,6 +333,7 @@ impl fmt::Display for ProfileError {
             K::RunIsStart => write!(f, "run names the start program itself"),
             K::RunNotInStartFolder => write!(f, "run is not in the folder of start"),
             K::ArgsNeedDirect => write!(f, "args need method direct"),
+            K::PickBeyondX86 => write!(f, "an x86 pick names a processor at index 32 or above"),
             K::NotCanonical => write!(f, "does not read back as written"),
         }
     }
@@ -372,6 +397,10 @@ const KEYS_3: &[&str] = &[
     "args",
 ];
 
+/// The keys of the pick branch of format 3 (`cpu=pick`), in order, in place of the seven rule
+/// keys from `cpu.prefer` to `cpu.exclude_first` (ADR 0022 amendment P5-CPUMAP).
+const PICK_KEYS: &[&str] = &["cpu.group", "cpu.mask", "cpu.mode", "cpu.layout"];
+
 /// Encodes `p` as format 3 ([`PROFILE_FORMAT`], every profile). The bytes are checked by
 /// [`decode`]: what the writer emits, the reader takes (an invalid path, a timeout outside
 /// `1..=120`, `max_threads` 0, `direct` with the wrong `target`, a `run` outside the folder of
@@ -430,7 +459,14 @@ fn write(p: &LaunchProfile, format: u32) -> String {
     kv("watch_timeout_s", &p.watch_timeout_s.to_string());
     match &p.cpu {
         None => kv("cpu", "none"),
-        Some(r) => {
+        Some(CpuLimit::Pick(pk)) => {
+            kv("cpu", "pick");
+            kv("cpu.group", &pk.group.to_string());
+            kv("cpu.mask", &format!("{:x}", pk.mask));
+            kv("cpu.mode", mode_str(pk.mode));
+            kv("cpu.layout", &pk.layout.to_hex());
+        }
+        Some(CpuLimit::Rule(r)) => {
             kv("cpu", "rule");
             kv(
                 "cpu.prefer",
@@ -448,13 +484,7 @@ fn write(p: &LaunchProfile, format: u32) -> String {
                 },
             );
             kv("cpu.smt", bool_str(r.smt));
-            kv(
-                "cpu.mode",
-                match r.mode {
-                    Mode::Hard => "hard",
-                    Mode::Soft => "soft",
-                },
-            );
+            kv("cpu.mode", mode_str(r.mode));
             let max = r.max_threads.map(|n| n.to_string());
             kv("cpu.max_threads", max.as_deref().unwrap_or("none"));
             match r.exclude_first {
@@ -469,6 +499,13 @@ fn write(p: &LaunchProfile, format: u32) -> String {
         kv("args", &args_value(&p.args));
     }
     s
+}
+
+fn mode_str(m: Mode) -> &'static str {
+    match m {
+        Mode::Hard => "hard",
+        Mode::Soft => "soft",
+    }
 }
 
 fn bitness_str(b: Bitness) -> &'static str {
@@ -534,6 +571,7 @@ pub fn decode(bytes: &[u8]) -> Result<LaunchProfile, ProfileError> {
             2 => KEYS_2,
             _ => KEYS_3,
         },
+        also: if v3 { PICK_KEYS } else { &[] },
         seen: Vec::new(),
         last_line: 1,
     };
@@ -561,13 +599,30 @@ pub fn decode(bytes: &[u8]) -> Result<LaunchProfile, ProfileError> {
             .filter(|n| (1..=u64::from(MAX_WATCH_TIMEOUT_S)).contains(n))
             .and_then(|n| u16::try_from(n).ok())
     })?;
-    // Format 2 exists only for a rule with `exclude_first`: `cpu=none` is format 1 or 3.
-    let has_rule = r.value("cpu", |v| match v {
-        "none" if !v2 => Some(false),
-        "rule" => Some(true),
+    // Format 2 exists only for a rule with `exclude_first`: `cpu=none` is format 1 or 3. A pick
+    // exists in format 3 only.
+    let (cpu_line, kind) = r.value_at("cpu", |v| match v {
+        "none" if !v2 => Some(CpuKind::None),
+        "rule" => Some(CpuKind::Rule),
+        "pick" if v3 => Some(CpuKind::Pick),
         _ => None,
     })?;
-    let cpu = if has_rule {
+    let mut mask_line = cpu_line;
+    let cpu = if kind == CpuKind::Pick {
+        let group = r.value("cpu.group", |v| {
+            canonical_number(v).and_then(|n| u16::try_from(n).ok())
+        })?;
+        let (line, mask) = r.value_at("cpu.mask", pick_mask)?;
+        mask_line = line;
+        let mode = r.value("cpu.mode", mode)?;
+        let layout = r.value("cpu.layout", Layout::from_hex)?;
+        Some(CpuLimit::Pick(CpuPick {
+            group,
+            mask,
+            mode,
+            layout,
+        }))
+    } else if kind == CpuKind::Rule {
         let prefer = r.value("cpu.prefer", |v| match v {
             "performance" => Some(Prefer::Performance),
             "any" => Some(Prefer::Any),
@@ -580,11 +635,7 @@ pub fn decode(bytes: &[u8]) -> Result<LaunchProfile, ProfileError> {
             _ => None,
         })?;
         let smt = r.value("cpu.smt", boolean)?;
-        let mode = r.value("cpu.mode", |v| match v {
-            "hard" => Some(Mode::Hard),
-            "soft" => Some(Mode::Soft),
-            _ => None,
-        })?;
+        let mode = r.value("cpu.mode", mode)?;
         let max_threads = r.value("cpu.max_threads", |v| {
             if v == "none" {
                 return Some(None);
@@ -604,7 +655,7 @@ pub fn decode(bytes: &[u8]) -> Result<LaunchProfile, ProfileError> {
         } else {
             None
         };
-        Some(CpuRule {
+        Some(CpuLimit::Rule(CpuRule {
             max_threads,
             prefer,
             single_l3,
@@ -612,7 +663,7 @@ pub fn decode(bytes: &[u8]) -> Result<LaunchProfile, ProfileError> {
             smt,
             mode,
             exclude_first,
-        })
+        }))
     } else {
         None
     };
@@ -629,13 +680,19 @@ pub fn decode(bytes: &[u8]) -> Result<LaunchProfile, ProfileError> {
     if let Some((n, line)) = r.lines.next() {
         let kind = match line.split_once('=').map(|(k, _)| k) {
             Some(k) if r.seen.contains(&k) => ProfileErrorKind::DuplicateKey,
-            Some(k) if r.keys.contains(&k) => ProfileErrorKind::TrailingLine,
+            Some(k) if r.knows(k) => ProfileErrorKind::TrailingLine,
             Some(_) => ProfileErrorKind::UnknownKey,
             None => ProfileErrorKind::MissingEquals,
         };
         return Err(ProfileError { line: n, kind });
     }
     let at = |line, kind| Err(ProfileError { line, kind });
+    if let Some(CpuLimit::Pick(pk)) = &cpu
+        && bitness == Bitness::X86
+        && pk.mask >> X86_INDEX_LIMIT != 0
+    {
+        return at(mask_line, ProfileErrorKind::PickBeyondX86);
+    }
     match &run {
         Some(_) if method != Method::Direct => {
             return at(run_line, ProfileErrorKind::RunNeedsDirect);
@@ -664,6 +721,35 @@ pub fn decode(bytes: &[u8]) -> Result<LaunchProfile, ProfileError> {
         run,
         args,
     })
+}
+
+/// What follows `cpu=`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CpuKind {
+    None,
+    Rule,
+    Pick,
+}
+
+fn mode(v: &str) -> Option<Mode> {
+    match v {
+        "hard" => Some(Mode::Hard),
+        "soft" => Some(Mode::Soft),
+        _ => None,
+    }
+}
+
+/// The value of `cpu.mask`: 1 to 16 lower-case hex digits, no leading zero, not 0 (one spelling
+/// per mask).
+fn pick_mask(v: &str) -> Option<u64> {
+    let b = v.as_bytes();
+    let ok = (1..=16).contains(&b.len())
+        && b[0] != b'0'
+        && b.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
+    if !ok {
+        return None;
+    }
+    u64::from_str_radix(v, 16).ok().filter(|m| *m != 0)
 }
 
 /// The value of `args`: `none`, or 1 to [`MAX_ARGS`] [`LaunchArg`]s joined by one space, at
@@ -702,11 +788,18 @@ struct Reader<'a, I: Iterator<Item = (usize, &'a str)>> {
     lines: I,
     /// The keys of the file's format, in order.
     keys: &'static [&'static str],
+    /// Further keys the format knows outside that order (format 3: the pick branch).
+    also: &'static [&'static str],
     seen: Vec<&'a str>,
     last_line: usize,
 }
 
 impl<'a, I: Iterator<Item = (usize, &'a str)>> Reader<'a, I> {
+    /// The file's format knows `key` (in any branch).
+    fn knows(&self, key: &str) -> bool {
+        self.keys.contains(&key) || self.also.contains(&key)
+    }
+
     fn value<T>(
         &mut self,
         key: &'static str,
@@ -734,7 +827,7 @@ impl<'a, I: Iterator<Item = (usize, &'a str)>> Reader<'a, I> {
         if k != key {
             return Err(at(if self.seen.contains(&k) {
                 ProfileErrorKind::DuplicateKey
-            } else if self.keys.contains(&k) {
+            } else if self.knows(k) {
                 ProfileErrorKind::UnexpectedKey { expected: key }
             } else {
                 ProfileErrorKind::UnknownKey

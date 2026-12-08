@@ -6,7 +6,7 @@
 rerun_/
 ├─ crates/
 │  ├─ rerun-core/      Library: detection, Topo engine, primitives, Journal, system layer
-│  ├─ rerun-proto/     Small shared types (CPU topology and its pure Windows-record parser; from Phase 3 launch profile, CPU rule), no dependencies, serde only via feature
+│  ├─ rerun-proto/     Small shared types (CPU topology and its pure Windows-record parser; from Phase 3 launch profile, CPU rule; from Phase 5 the hand pick and its layout fingerprint, `cpu::pick`, ADR 0033), no dependencies, serde only via feature
 │  ├─ rerun-cli/       Binary `rerun` (phase 1: system, scan; phase 2: plan, apply, revert, status, forget; phase 4: index, package; phase 5: a renderer over `rerun_core::flow`: read side since P5-1, plan and apply since P5-2a, revert, rebind and forget since P5-2b)
 │  ├─ rerun-launch/    Binary `rerun-launch.exe` – launch shim, only windows-sys + rerun-proto
 │  ├─ rerun-helper/    Binary `rerun-helper.exe` – the elevated helper (ADR 0023): only Rerun's own firewall rules; P4-2c: validation chain; P4-2d: the batch in `exec`; P4-5b: writes through COM

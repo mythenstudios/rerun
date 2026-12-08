@@ -44,7 +44,9 @@
 //! with `path_mismatch`: the last component of Steam's `argv[0]` (the rules of a profile path's
 //! component, at most [`MAX_STEAM_START_UNITS`] UTF-16 units; never the folder), untrusted: a
 //! reader offers it only after checking it against what it knows of the game. A shim before
-//! P5-OE writes neither line.
+//! P5-OE writes neither line. The reason `layout_changed` (additive, ADR 0022 amendment
+//! P5-CPUMAP) says the profile's hand pick was made on another processor layout; an older reader
+//! sets such a file aside as unreadable (harmless).
 //! `<code>` is a Win32 error code (or an `HRESULT` as an unsigned number where Windows gave
 //! one) in canonical decimal. The reader is strict like the profile reader: no other key,
 //! order or spelling, no leading zero, no empty line, no CR, no control character; a file
@@ -179,8 +181,12 @@ pub enum SkipReason {
     TopologyUnavailable,
     /// `topology_invalid`: the topology from Windows failed validation.
     TopologyInvalid,
-    /// `selection_empty`: the rule selects nothing on this machine.
+    /// `selection_empty`: the rule selects nothing on this machine (also a hand pick that names
+    /// a processor the machine does not have, or one a 32-bit game cannot use).
     SelectionEmpty,
+    /// `layout_changed`: the profile's hand pick was made on another processor layout than this
+    /// machine's (ADR 0033); Steam's command was started unchanged, the pick is never mapped.
+    LayoutChanged,
     /// `mask_too_wide`: the selection does not fit this build's affinity mask.
     MaskTooWide,
     /// `spawn_failed:<code>`: the job or the suspended child could not be created (`direct`), or
@@ -443,6 +449,7 @@ impl SkipReason {
             Self::TopologyUnavailable => "topology_unavailable",
             Self::TopologyInvalid => "topology_invalid",
             Self::SelectionEmpty => "selection_empty",
+            Self::LayoutChanged => "layout_changed",
             Self::MaskTooWide => "mask_too_wide",
             Self::SpawnFailed { .. } => "spawn_failed",
             Self::JobFailed { .. } => "job_failed",
@@ -489,6 +496,7 @@ impl SkipReason {
             "topology_unavailable" => Some(Self::TopologyUnavailable),
             "topology_invalid" => Some(Self::TopologyInvalid),
             "selection_empty" => Some(Self::SelectionEmpty),
+            "layout_changed" => Some(Self::LayoutChanged),
             "mask_too_wide" => Some(Self::MaskTooWide),
             "mismatch" => Some(Self::Mismatch),
             "elevation_required" => Some(Self::ElevationRequired),

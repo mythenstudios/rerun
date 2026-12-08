@@ -192,7 +192,7 @@ fn self_rows(entries: Vec<LaunchEntry>, holders: Vec<Holder>, lang: Lang) -> Vec
     history(Some(Ok(&v)), &Names::new(), 1_762_600_000 + 7_200, lang).launches
 }
 
-const REASONS: [SkipReason; 24] = [
+const REASONS: [SkipReason; 25] = [
     SkipReason::ProfileMissing,
     SkipReason::ProfileUnreadable { code: 5 },
     SkipReason::ProfileReparsePoint,
@@ -203,6 +203,7 @@ const REASONS: [SkipReason; 24] = [
     SkipReason::TopologyUnavailable,
     SkipReason::TopologyInvalid,
     SkipReason::SelectionEmpty,
+    SkipReason::LayoutChanged,
     SkipReason::MaskTooWide,
     SkipReason::SpawnFailed { code: 5 },
     SkipReason::JobFailed { code: 5 },

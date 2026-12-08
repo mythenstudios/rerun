@@ -58,7 +58,7 @@
 
 use rerun_proto::cpu::CpuTopology;
 use rerun_proto::cpu::rule::{
-    Bitness, CpuRule, ExcludeFirst, Mode, Prefer, PreferL3, SelectError, select,
+    Bitness, CpuLimit, CpuRule, ExcludeFirst, Mode, Prefer, PreferL3, SelectError, select,
 };
 use rerun_proto::profile::{
     self as proto, LaunchArg, LaunchProfile, MAX_ARGS, MAX_ARGS_BYTES, MAX_WATCH_TIMEOUT_S, Method,
@@ -638,7 +638,8 @@ pub(crate) fn plan_into(
             PrioritySpec::High => Priority::High,
         }),
         watch_timeout_s: WATCH_TIMEOUT_S,
-        cpu: rule,
+        // A rule only: the step plans no hand pick before slice K-2 (ADR 0033).
+        cpu: rule.map(CpuLimit::Rule),
         run: run_abs,
         args,
     };
@@ -742,11 +743,13 @@ pub fn allowed(
     }
 }
 
-/// The rule of `p` on the topology `topo` (module docs).
+/// The rule of `p` on the topology `topo` (module docs). A profile with a hand pick (ADR 0033)
+/// shows as one without a rule: this build plans no pick, and its readout (with the layout
+/// check) comes with slice K-2; a pick is never shown as the selection of a rule.
 pub fn on_this_machine(topo: SysResult<CpuTopology>, p: &LaunchProfile) -> MachineView {
     view(
         topo.as_ref().map_err(ToString::to_string),
-        p.cpu.as_ref(),
+        p.cpu.as_ref().and_then(CpuLimit::rule),
         p.bitness,
     )
 }

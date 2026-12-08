@@ -27,7 +27,7 @@ fn direct() -> LaunchProfile {
         bitness: Bitness::X86,
         priority: None,
         watch_timeout_s: 120,
-        cpu: Some(rule()),
+        cpu: Some(CpuLimit::Rule(rule())),
         run: None,
         args: Vec::new(),
     }
@@ -58,7 +58,7 @@ fn watch_v2() -> LaunchProfile {
         bitness: Bitness::X86,
         priority: None,
         watch_timeout_s: 120,
-        cpu: Some(CpuRule {
+        cpu: Some(CpuLimit::Rule(CpuRule {
             max_threads: None,
             prefer: Prefer::Any,
             single_l3: false,
@@ -66,7 +66,7 @@ fn watch_v2() -> LaunchProfile {
             smt: true,
             mode: Mode::Hard,
             exclude_first: Some(ExcludeFirst::Thread),
-        }),
+        })),
         run: None,
         args: Vec::new(),
     }
@@ -142,7 +142,7 @@ fn run_dx9() -> LaunchProfile {
         bitness: Bitness::X86,
         priority: None,
         watch_timeout_s: 120,
-        cpu: Some(rule()),
+        cpu: Some(CpuLimit::Rule(rule())),
         run: Some(format!(r"{AC1}\AssassinsCreed_Dx9.exe")),
         args: vec![
             LaunchArg::parse("-skipintro").unwrap(),
@@ -212,7 +212,7 @@ fn every_combination_round_trips() {
                                                 Some(ExcludeFirst::Thread),
                                                 Some(ExcludeFirst::Core),
                                             ] {
-                                                cpus.push(Some(CpuRule {
+                                                cpus.push(Some(CpuLimit::Rule(CpuRule {
                                                     max_threads,
                                                     prefer,
                                                     single_l3,
@@ -220,7 +220,7 @@ fn every_combination_round_trips() {
                                                     smt,
                                                     mode,
                                                     exclude_first,
-                                                }));
+                                                })));
                                             }
                                         }
                                     }
@@ -263,7 +263,10 @@ fn format_2_golden_bytes() {
     assert_eq!(decode(GOLDEN_2.as_bytes()).unwrap(), watch_v2());
     let core = GOLDEN_2.replace("=thread\n", "=core\n");
     let p = decode(core.as_bytes()).unwrap();
-    assert_eq!(p.cpu.unwrap().exclude_first, Some(ExcludeFirst::Core));
+    assert_eq!(
+        p.cpu.unwrap().rule().unwrap().exclude_first,
+        Some(ExcludeFirst::Core)
+    );
     assert_eq!(encode_format(&p, 2).unwrap(), core.as_bytes());
     // Written today, the same profile is format 3 with the same rule.
     let text = String::from_utf8(encode(&watch_v2()).unwrap()).unwrap();
@@ -284,7 +287,7 @@ fn every_profile_is_written_as_format_3_with_every_key() {
         ..direct()
     };
     let mut no_exclude = watch_v2();
-    if let Some(r) = no_exclude.cpu.as_mut() {
+    if let Some(CpuLimit::Rule(r)) = no_exclude.cpu.as_mut() {
         r.exclude_first = None;
     }
     for p in [direct(), none, watch_v2(), no_exclude, run_dx9()] {
@@ -741,17 +744,17 @@ fn the_writer_refuses_what_the_reader_refuses() {
             ..direct()
         },
         LaunchProfile {
-            cpu: Some(CpuRule {
+            cpu: Some(CpuLimit::Rule(CpuRule {
                 max_threads: Some(0),
                 ..rule()
-            }),
+            })),
             ..direct()
         },
         LaunchProfile {
-            cpu: Some(CpuRule {
+            cpu: Some(CpuLimit::Rule(CpuRule {
                 max_threads: Some(4097),
                 ..rule()
-            }),
+            })),
             ..direct()
         },
         LaunchProfile {
@@ -1163,12 +1166,12 @@ fn the_largest_format_3_profile_fits_4_kib() {
         bitness: Bitness::X86,
         priority: Some(Priority::AboveNormal),
         watch_timeout_s: 120,
-        cpu: Some(CpuRule {
+        cpu: Some(CpuLimit::Rule(CpuRule {
             exclude_first: Some(ExcludeFirst::Core),
             prefer_l3: Some(PreferL3::Largest),
             max_threads: Some(4096),
             ..rule()
-        }),
+        })),
         run: Some(run),
         args: parts.iter().map(|a| LaunchArg::parse(a).unwrap()).collect(),
     };
@@ -1179,4 +1182,349 @@ fn the_largest_format_3_profile_fits_4_kib() {
         bytes.len()
     );
     assert_eq!(decode(&bytes).unwrap(), p);
+}
+
+// ---- format 3, the pick branch (ADR 0022 amendment P5-CPUMAP, ADR 0033) ----
+
+/// The layout of `tests/fixtures/cpu/ryzen9-5950x.json` (pinned in rerun-core's `cpu_layout`).
+const LAYOUT_5950X: u64 = 0x991d_d876_c95e_1653;
+
+/// Far Cry 2 with a hand pick: CPU 2 to 15 of group 0, hard.
+fn pick_direct() -> LaunchProfile {
+    LaunchProfile {
+        cpu: Some(CpuLimit::Pick(CpuPick {
+            group: 0,
+            mask: 0xFFFC,
+            mode: Mode::Hard,
+            layout: Layout(LAYOUT_5950X),
+        })),
+        ..direct()
+    }
+}
+
+const GOLDEN_PICK: &str = "rerun-profile 3
+method=direct
+start=C:\\Program Files (x86)\\Steam\\steamapps\\common\\Far Cry 2\\bin\\FarCry2.exe
+target=C:\\Program Files (x86)\\Steam\\steamapps\\common\\Far Cry 2\\bin\\FarCry2.exe
+bitness=x86
+priority=none
+watch_timeout_s=120
+cpu=pick
+cpu.group=0
+cpu.mask=fffc
+cpu.mode=hard
+cpu.layout=991dd876c95e1653
+run=none
+args=none
+";
+
+/// `GOLDEN_PICK` with line `n` (1-based) replaced.
+fn with_line_pick(n: usize, new: &str) -> String {
+    let mut lines: Vec<&str> = GOLDEN_PICK.lines().collect();
+    lines[n - 1] = new;
+    lines.join("\n") + "\n"
+}
+
+/// `GOLDEN_PICK` with `bitness=x64`.
+fn pick_x64(mask_line: &str) -> String {
+    with_line_pick(10, mask_line).replacen("bitness=x86", "bitness=x64", 1)
+}
+
+#[test]
+fn format_3_pick_golden_bytes() {
+    assert_eq!(encode(&pick_direct()).unwrap(), GOLDEN_PICK.as_bytes());
+    assert_eq!(decode(GOLDEN_PICK.as_bytes()).unwrap(), pick_direct());
+    // The four pick keys take the place of the seven rule keys; every other key stays.
+    let keys: Vec<&str> = GOLDEN_PICK
+        .lines()
+        .skip(1)
+        .map(|l| l.split_once('=').unwrap().0)
+        .collect();
+    let mut want: Vec<&str> = KEYS_3
+        .iter()
+        .copied()
+        .filter(|k| !k.starts_with("cpu."))
+        .collect();
+    let cpu = want.iter().position(|k| *k == "cpu").unwrap();
+    for (i, k) in PICK_KEYS.iter().enumerate() {
+        want.insert(cpu + 1 + i, k);
+    }
+    assert_eq!(keys, want);
+    // About 70 bytes, far below every limit.
+    assert!(GOLDEN_PICK.len() < 512);
+}
+
+#[test]
+fn every_pick_combination_round_trips() {
+    let mut n = 0;
+    for method in [Method::Direct, Method::Watch] {
+        for bitness in [Bitness::X86, Bitness::X64] {
+            for group in [0, 1, 9, 65_535] {
+                for mask in [
+                    1,
+                    0xF,
+                    0x10,
+                    0xFFFC,
+                    0x8000_0000,
+                    0xFFFF_FFFF,
+                    1 << 32,
+                    1 << 63,
+                    u64::MAX,
+                ] {
+                    if bitness == Bitness::X86 && mask >> 32 != 0 {
+                        continue;
+                    }
+                    for mode in [Mode::Hard, Mode::Soft] {
+                        for layout in [0, 1, LAYOUT_5950X, u64::MAX] {
+                            let target = match method {
+                                Method::Direct => GAME.to_owned(),
+                                Method::Watch => r"D:\Ubisoft\AC\ACBSP.exe".to_owned(),
+                            };
+                            let p = LaunchProfile {
+                                method,
+                                target,
+                                bitness,
+                                cpu: Some(CpuLimit::Pick(CpuPick {
+                                    group,
+                                    mask,
+                                    mode,
+                                    layout: Layout(layout),
+                                })),
+                                ..direct()
+                            };
+                            let bytes = encode(&p).unwrap();
+                            assert!(bytes.starts_with(b"rerun-profile 3\n"));
+                            assert_eq!(decode(&bytes).unwrap(), p);
+                            assert_eq!(p.cpu.unwrap().mode(), mode);
+                            n += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(n, 2 * 4 * (6 + 9) * 2 * 4);
+}
+
+#[test]
+fn pick_values_are_canonical() {
+    // Accepted edges.
+    for (line, text) in [
+        (9, "cpu.group=65535"),
+        (9, "cpu.group=1"),
+        (11, "cpu.mode=soft"),
+        (12, "cpu.layout=0000000000000000"),
+        (12, "cpu.layout=ffffffffffffffff"),
+        (10, "cpu.mask=1"),
+        (10, "cpu.mask=ffffffff"),
+    ] {
+        let text = with_line_pick(line, text);
+        let p = decode(text.as_bytes()).unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert_eq!(encode(&p).unwrap(), text.as_bytes());
+    }
+    let p = decode(pick_x64("cpu.mask=ffffffffffffffff").as_bytes()).unwrap();
+    assert!(matches!(p.cpu, Some(CpuLimit::Pick(pk)) if pk.mask == u64::MAX));
+    // Refused: each a BadValue of its key, on its line.
+    for (line, text, key) in [
+        (9, "cpu.group=", "cpu.group"),
+        (9, "cpu.group=00", "cpu.group"),
+        (9, "cpu.group=01", "cpu.group"),
+        (9, "cpu.group=+1", "cpu.group"),
+        (9, "cpu.group=-1", "cpu.group"),
+        (9, "cpu.group=65536", "cpu.group"),
+        (9, "cpu.group=0x1", "cpu.group"),
+        (9, "cpu.group= 0", "cpu.group"),
+        (10, "cpu.mask=", "cpu.mask"),
+        (10, "cpu.mask=0", "cpu.mask"),
+        (10, "cpu.mask=00", "cpu.mask"),
+        (10, "cpu.mask=0fffc", "cpu.mask"),
+        (10, "cpu.mask=FFFC", "cpu.mask"),
+        (10, "cpu.mask=fffC", "cpu.mask"),
+        (10, "cpu.mask=0xfffc", "cpu.mask"),
+        (10, "cpu.mask=fffg", "cpu.mask"),
+        (10, "cpu.mask=+fffc", "cpu.mask"),
+        (10, "cpu.mask=fffc ", "cpu.mask"),
+        (10, "cpu.mask=1ffffffffffffffff", "cpu.mask"),
+        (10, "cpu.mask=10000000000000000", "cpu.mask"),
+        (11, "cpu.mode=Hard", "cpu.mode"),
+        (11, "cpu.mode=auto", "cpu.mode"),
+        (12, "cpu.layout=", "cpu.layout"),
+        (12, "cpu.layout=91dd876c95e1653", "cpu.layout"),
+        (12, "cpu.layout=0991dd876c95e1653", "cpu.layout"),
+        (12, "cpu.layout=991DD876C95E1653", "cpu.layout"),
+        (12, "cpu.layout=991dd876c95e165g", "cpu.layout"),
+        (12, "cpu.layout=0x1dd876c95e1653", "cpu.layout"),
+    ] {
+        assert_eq!(
+            err(with_line_pick(line, text).as_bytes()),
+            at(line, ProfileErrorKind::BadValue { key }),
+            "{text}"
+        );
+    }
+    // 16 digits are the most (x64).
+    assert_eq!(
+        err(pick_x64("cpu.mask=1ffffffffffffffff").as_bytes()),
+        at(10, ProfileErrorKind::BadValue { key: "cpu.mask" })
+    );
+}
+
+#[test]
+fn an_x86_pick_beyond_index_31_is_refused() {
+    // A 32-bit process addresses indices below 32 only (ADR 0022 B6).
+    assert!(decode(with_line_pick(10, "cpu.mask=80000000").as_bytes()).is_ok());
+    for mask in [
+        "100000000",
+        "1fffffffc",
+        "8000000000000000",
+        "ffffffffffffffff",
+    ] {
+        let text = with_line_pick(10, &format!("cpu.mask={mask}"));
+        assert_eq!(
+            err(text.as_bytes()),
+            at(10, ProfileErrorKind::PickBeyondX86),
+            "{mask}"
+        );
+        assert!(decode(pick_x64(&format!("cpu.mask={mask}")).as_bytes()).is_ok());
+    }
+    // The writer refuses it too, and a mask of 0.
+    for mask in [1 << 32, 0] {
+        let p = LaunchProfile {
+            cpu: Some(CpuLimit::Pick(CpuPick {
+                mask,
+                ..match pick_direct().cpu {
+                    Some(CpuLimit::Pick(pk)) => pk,
+                    _ => unreachable!(),
+                }
+            })),
+            ..pick_direct()
+        };
+        assert!(encode(&p).is_err(), "{mask:#x}");
+    }
+    assert_eq!(
+        at(10, ProfileErrorKind::PickBeyondX86).to_string(),
+        "launch profile line 10: an x86 pick names a processor at index 32 or above"
+    );
+}
+
+#[test]
+fn formats_1_and_2_do_not_know_a_pick() {
+    for header in ["rerun-profile 1", "rerun-profile 2"] {
+        let text = GOLDEN_PICK.replacen("rerun-profile 3", header, 1);
+        assert_eq!(
+            err(text.as_bytes()),
+            at(8, ProfileErrorKind::BadValue { key: "cpu" }),
+            "{header}"
+        );
+    }
+    // A pick key in a format-1 or format-2 file is unknown there.
+    let text = with_line(9, "cpu.group=0");
+    assert_eq!(err(text.as_bytes()), at(9, ProfileErrorKind::UnknownKey));
+    let text = with_line_2(15, "cpu.layout=991dd876c95e1653");
+    assert_eq!(err(text.as_bytes()), at(15, ProfileErrorKind::UnknownKey));
+    // The test-only writer of formats 1 and 2 cannot write one either.
+    for format in [1, 2] {
+        assert!(encode_format(&pick_direct(), format).is_err());
+    }
+}
+
+#[test]
+fn the_pick_branch_has_exactly_its_four_keys_in_order() {
+    let lines: Vec<&str> = GOLDEN_PICK.lines().collect();
+    let joined = |l: &[&str]| l.join("\n") + "\n";
+    // A missing key: the next one is misplaced.
+    for (missing, expected) in [
+        (8, "cpu.group"),
+        (9, "cpu.mask"),
+        (10, "cpu.mode"),
+        (11, "cpu.layout"),
+    ] {
+        let mut l = lines.clone();
+        l.remove(missing);
+        assert_eq!(
+            err(joined(&l).as_bytes()),
+            at(missing + 1, ProfileErrorKind::UnexpectedKey { expected }),
+            "without {expected}"
+        );
+    }
+    // A rule key in the pick branch, before or after the pick keys.
+    for (index, text, expected) in [
+        (8, "cpu.prefer=any", "cpu.group"),
+        (10, "cpu.smt=true", "cpu.mode"),
+        (12, "cpu.exclude_first=none", "run"),
+        (12, "cpu.max_threads=8", "run"),
+    ] {
+        let mut l = lines.clone();
+        l.insert(index, text);
+        assert_eq!(
+            err(joined(&l).as_bytes()),
+            at(index + 1, ProfileErrorKind::UnexpectedKey { expected }),
+            "{text}"
+        );
+    }
+    // A pick key in the rule branch, or after `cpu=none`.
+    let text = with_line_run(9, "cpu.group=0");
+    assert_eq!(
+        err(text.as_bytes()),
+        at(
+            9,
+            ProfileErrorKind::UnexpectedKey {
+                expected: "cpu.prefer"
+            }
+        )
+    );
+    let none = "rerun-profile 3\nmethod=direct\nstart=C:\\g.exe\ntarget=C:\\g.exe\nbitness=x64\n\
+                priority=none\nwatch_timeout_s=120\ncpu=none\ncpu.layout=991dd876c95e1653\n\
+                run=none\nargs=none\n";
+    assert_eq!(
+        err(none.as_bytes()),
+        at(9, ProfileErrorKind::UnexpectedKey { expected: "run" })
+    );
+    // Another order.
+    let mut l = lines.clone();
+    l.swap(8, 9);
+    assert_eq!(
+        err(joined(&l).as_bytes()),
+        at(
+            9,
+            ProfileErrorKind::UnexpectedKey {
+                expected: "cpu.group"
+            }
+        )
+    );
+    // A repeated pick key.
+    let mut l = lines.clone();
+    l.insert(10, "cpu.mask=fffc");
+    assert_eq!(
+        err(joined(&l).as_bytes()),
+        at(11, ProfileErrorKind::DuplicateKey)
+    );
+    // Every truncation names the first missing key.
+    let keys = [
+        "method",
+        "start",
+        "target",
+        "bitness",
+        "priority",
+        "watch_timeout_s",
+        "cpu",
+    ]
+    .into_iter()
+    .chain(PICK_KEYS.iter().copied())
+    .chain(["run", "args"]);
+    for (keep, expected) in (1..lines.len()).zip(keys) {
+        let cut = joined(&lines[..keep]);
+        assert_eq!(
+            err(cut.as_bytes()),
+            at(keep + 1, ProfileErrorKind::Truncated { expected }),
+            "{keep} lines"
+        );
+    }
+    // Nothing after args.
+    let text = format!("{GOLDEN_PICK}cpu.mask=fffc\n");
+    assert_eq!(err(text.as_bytes()), at(15, ProfileErrorKind::DuplicateKey));
+}
+
+#[test]
+fn mutated_pick_profiles_never_decode_to_something_else() {
+    mutate(0x5EED_0003_0000_91C4, GOLDEN_PICK.as_bytes());
 }

@@ -28,6 +28,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use super::pick::CpuPick;
 use super::{CpuTopology, LogicalCpu, TopologyError};
 
 /// A 32-bit (WOW64) process sees affinity masks as 32-bit values: only indices below this
@@ -109,6 +110,35 @@ pub struct CpuRule {
     pub mode: Mode,
     /// Keep the game off CPU 0 or its whole core; `None` excludes nothing.
     pub exclude_first: Option<ExcludeFirst>,
+}
+
+/// What a launch profile limits the game to (ADR 0022 amendment P5-CPUMAP): a rule, resolved
+/// on the machine at hand by [`select`], or a hand pick bound to the layout it was made on,
+/// resolved by [`super::pick::resolve`] (ADR 0033).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CpuLimit {
+    /// A CPU rule (a Topo's, or the user's own).
+    Rule(CpuRule),
+    /// A hand pick of logical processors (only the user's own settings).
+    Pick(CpuPick),
+}
+
+impl CpuLimit {
+    /// Hard or soft.
+    pub fn mode(&self) -> Mode {
+        match self {
+            Self::Rule(r) => r.mode,
+            Self::Pick(p) => p.mode,
+        }
+    }
+
+    /// The rule, if this is one.
+    pub fn rule(&self) -> Option<&CpuRule> {
+        match self {
+            Self::Rule(r) => Some(r),
+            Self::Pick(_) => None,
+        }
+    }
 }
 
 /// The logical processors a rule selected, all in one group.

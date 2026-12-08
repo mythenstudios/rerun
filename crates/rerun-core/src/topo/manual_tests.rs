@@ -442,7 +442,7 @@ fn m2_an_own_rule_round_trips() {
     assert_eq!(p.method, Method::Direct);
     assert_eq!(p.start, abs("game.exe"));
     assert_eq!(p.target, abs("game.exe"));
-    let r = p.cpu.unwrap();
+    let r = *p.cpu.unwrap().rule().unwrap();
     assert_eq!((r.max_threads, r.smt, r.mode), (Some(8), false, Mode::Hard));
     assert_eq!(p.priority, Some(Priority::AboveNormal));
     assert!(p.run.is_none() && p.args.is_empty());
@@ -601,7 +601,7 @@ fn m4_an_own_rule_over_a_live_cpu_fix() {
     let tp = plan_m(&env.sys, &t, &[], &[], Some(&m)).unwrap();
     // Review S4: the profile is the own rule's; the fix's `smt: false` is gone.
     let p = profile_of(&tp);
-    let r = p.cpu.unwrap();
+    let r = *p.cpu.unwrap().rule().unwrap();
     assert_eq!((r.max_threads, r.smt), (Some(4), true));
     assert_eq!(p.priority, Some(Priority::AboveNormal));
     assert_eq!(tp.parts.clone().unwrap().rule, Some(PartFrom::Manual));

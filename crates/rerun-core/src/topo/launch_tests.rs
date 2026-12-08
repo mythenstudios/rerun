@@ -343,7 +343,13 @@ fn lo2_a_stack_of_a_rule_an_option_and_a_package() {
     // T2 DX9: the rule of T1 is kept exactly (senior-dev S2), `run` is the option's.
     let tp = plan_with(&env.sys, &t, &pk, &[], &["api=dx9"]).unwrap();
     let p = profile_of(&tp);
-    assert_eq!(p.cpu.and_then(|r| r.max_threads), Some(8));
+    assert_eq!(
+        p.cpu
+            .as_ref()
+            .and_then(|c| c.rule())
+            .and_then(|r| r.max_threads),
+        Some(8)
+    );
     assert_eq!((p.cpu, p.priority), (p1.cpu, p1.priority));
     assert_eq!(p.run.as_deref(), Some(abs("game_dx9.exe").as_str()));
     let parts = tp.parts.clone().unwrap();
@@ -1060,4 +1066,75 @@ fn lo16_replaces_rule_is_said_only_for_a_different_rule() {
     check::topo(&other, Rules::Source).unwrap_or_else(|e| panic!("{e}"));
     let tp = plan_on(&env.sys, &other, &["cores/limit"], &[]).unwrap();
     assert!(replaces(&tp), "{:?}", tp.warnings);
+}
+
+// ---------- LO17 (P5-CPUMAP, K-1): a live hand pick is never kept as a rule ----------
+
+/// Applies `cores/limit` with its profile rewritten to a hand pick of CPU 2 to 15 (ADR 0033):
+/// core plans no pick before slice K-2, so the live profile is made by hand; the journal holds
+/// the pick's bytes like any profile's.
+fn apply_pick(env: &Env, t: &Topo) -> TxnId {
+    use rerun_proto::cpu::pick::{CpuPick, Layout};
+    use rerun_proto::cpu::rule::{CpuLimit, Mode};
+    let mut tp = plan_on(&env.sys, t, &["cores/limit"], &[]).unwrap();
+    let mut p = profile_of(&tp);
+    p.cpu = Some(CpuLimit::Pick(CpuPick {
+        group: 0,
+        mask: 0xFFFC,
+        mode: Mode::Hard,
+        layout: Layout(0x991d_d876_c95e_1653),
+    }));
+    let bytes = proto::encode(&p).unwrap();
+    let sha256: [u8; 32] = Sha256::digest(&bytes).into();
+    let op = tp
+        .plan
+        .ops
+        .iter_mut()
+        .find(|o| o.content().is_some())
+        .unwrap();
+    match op {
+        Op::CreateFile { content, .. } => *content = ContentRef::Inline { bytes, sha256 },
+        other => panic!("not a new profile: {other:?}"),
+    }
+    let txn = env.applied(&stored(&env.sys, &tp));
+    assert!(env.verify(&txn).iter().all(|(_, o)| *o == Observed::After));
+    txn
+}
+
+#[test]
+fn lo17_a_live_pick_is_refused_as_a_kept_part_and_replaced_by_a_rule() {
+    let env = Env::new(game_sys());
+    let t = topo();
+    let before = snap(&env.sys);
+    let t1 = apply_pick(&env, &t);
+    let with_pick = snap(&env.sys);
+    let live = crate::exec::tests::read_abs(&env.sys, &profile_abs(&env.sys));
+    assert!(String::from_utf8_lossy(&live).contains("\ncpu=pick\n"));
+    // An option value would keep the rule part: a pick is never kept as if it were a rule.
+    match plan_on(&env.sys, &t, &[], &["api=dx9"]) {
+        Err(EngineError::KeptPick { txn }) => assert_eq!(txn, t1),
+        other => panic!("not KeptPick: {other:?}"),
+    }
+    // A new rule replaces the pick, said like any replaced rule part; undoing it restores the
+    // pick's bytes exactly, then the state before.
+    let tp = plan_on(&env.sys, &t, &["cores/limit"], &[]).unwrap();
+    assert!(
+        tp.warnings.contains(&Warning::ReplacesRule { txn: t1 }),
+        "{:?}",
+        tp.warnings
+    );
+    assert!(matches!(
+        profile_of(&tp).cpu,
+        Some(rerun_proto::cpu::rule::CpuLimit::Rule(_))
+    ));
+    let t2 = env.applied(&stored(&env.sys, &tp));
+    assert!(env.verify(&t2).iter().all(|(_, o)| *o == Observed::After));
+    reverted(&env, &t2);
+    same(&with_pick, &snap(&env.sys));
+    assert_eq!(
+        crate::exec::tests::read_abs(&env.sys, &profile_abs(&env.sys)),
+        live
+    );
+    reverted(&env, &t1);
+    same(&before, &snap(&env.sys));
 }

@@ -663,6 +663,9 @@ fn every() -> Vec<Msg> {
             reason: SkipReason::SelectionEmpty,
         },
         LaunchSkipWhy {
+            reason: SkipReason::LayoutChanged,
+        },
+        LaunchSkipWhy {
             reason: SkipReason::MaskTooWide,
         },
         LaunchSkipWhy {

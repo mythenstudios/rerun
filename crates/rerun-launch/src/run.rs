@@ -28,10 +28,15 @@
 //!   failed write changes nothing else: not the start, not the exit code.
 //! - `watch` (P3-4, [`watch`]): Steam's command starts unchanged; the rule is set on the game
 //!   process found after it, checked there, and recorded once before the wait for the command.
+//! - A hand pick (`cpu=pick`, ADR 0033) instead of a rule: the shim computes the live layout at
+//!   every start and applies the pick only on the layout it was made on
+//!   (`rerun_proto::cpu::pick::resolve`); on another layout Steam's command starts unchanged
+//!   and the result says `layout_changed`. A pick is never mapped onto another layout.
 
 use std::borrow::Borrow;
 
-use rerun_proto::cpu::rule::{Mode, SelectError, select};
+use rerun_proto::cpu::pick::{self, PickError};
+use rerun_proto::cpu::rule::{CpuLimit, Mode, SelectError, select};
 use rerun_proto::launch::{self, AppliedCpu, Check, Ended, LaunchResult, Outcome, SkipReason};
 use rerun_proto::profile::{
     LaunchArg, LaunchProfile, MAX_PROFILE_BYTES, Method, Priority, ProfileError, ProfileId,
@@ -72,8 +77,14 @@ pub(crate) enum Skip {
     PathMismatch,
     /// The live topology could not be read.
     Topology(OsError),
-    /// The rule selects nothing on this machine, or the topology is invalid.
+    /// The rule selects nothing on this machine, or the topology is invalid (also for a pick).
     Select(SelectError),
+    /// The profile's hand pick was made on another processor layout (ADR 0033): never mapped.
+    LayoutChanged,
+    /// The hand pick names a processor the group does not have, or one at index 32 or above for
+    /// a 32-bit game (`PickError::Missing` or `PickError::Bitness`; the planner never writes
+    /// such a pick, the codec refuses the second already).
+    PickEmpty(PickError),
     /// The selection's mask does not fit this build's `KAFFINITY`.
     MaskWidth,
     /// Creating the job or the suspended child failed.
@@ -132,7 +143,10 @@ impl Skip {
             Self::PathMismatch => SkipReason::PathMismatch,
             Self::Topology(_) => SkipReason::TopologyUnavailable,
             Self::Select(SelectError::Invalid(_)) => SkipReason::TopologyInvalid,
-            Self::Select(SelectError::Empty { .. }) => SkipReason::SelectionEmpty,
+            Self::Select(SelectError::Empty { .. }) | Self::PickEmpty(_) => {
+                SkipReason::SelectionEmpty
+            }
+            Self::LayoutChanged => SkipReason::LayoutChanged,
             Self::MaskWidth => SkipReason::MaskTooWide,
             Self::Spawn(code) => SkipReason::SpawnFailed { code: *code },
             Self::Job(code) => SkipReason::JobFailed { code: *code },
@@ -513,19 +527,28 @@ pub(crate) fn decide<O: Os>(os: &O, cmd: &Command<'_>, profile: &LaunchProfile) 
     }
 }
 
-/// The CPU limit of the profile on this machine.
+/// The CPU limit of the profile on this machine: a rule's selection, or a hand pick on the
+/// layout it was made on (both give a `Selection`, so the limit and its check are the same).
 fn limit_of<O: Os>(os: &O, profile: &LaunchProfile) -> Result<Option<(Limit, Applied)>, Skip> {
-    let Some(rule) = profile.cpu else {
+    let Some(cpu) = profile.cpu else {
         return Ok(None);
     };
     let topology = os.topology().map_err(Skip::Topology)?;
-    let sel = select(&topology, &rule, profile.bitness).map_err(Skip::Select)?;
+    let sel = match &cpu {
+        CpuLimit::Rule(rule) => select(&topology, rule, profile.bitness).map_err(Skip::Select)?,
+        CpuLimit::Pick(p) => pick::resolve(&topology, p, profile.bitness).map_err(|e| match e {
+            PickError::Invalid(e) => Skip::Select(SelectError::Invalid(e)),
+            PickError::LayoutChanged => Skip::LayoutChanged,
+            e @ (PickError::Missing | PickError::Bitness) => Skip::PickEmpty(e),
+        })?,
+    };
+    let mode = cpu.mode();
     let applied = Applied {
-        mode: rule.mode,
+        mode,
         threads: sel.threads,
         of: sel.of,
     };
-    let limit = match rule.mode {
+    let limit = match mode {
         Mode::Hard => {
             // A 32-bit build's KAFFINITY has 32 bits (its topology is unsupported anyway).
             if usize::try_from(sel.mask).is_err() {
@@ -788,6 +811,8 @@ pub(crate) mod watch;
 
 #[cfg(test)]
 mod check_tests;
+#[cfg(test)]
+mod pick_tests;
 #[cfg(test)]
 mod run_tests;
 #[cfg(test)]

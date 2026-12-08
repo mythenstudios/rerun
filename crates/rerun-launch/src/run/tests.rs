@@ -1,6 +1,6 @@
 //! [F] decision tests of `run` against `FakeOs` (ADR 0022, P3-1b).
 
-use rerun_proto::cpu::rule::{Bitness, CpuRule, Mode, Prefer};
+use rerun_proto::cpu::rule::{Bitness, CpuLimit, CpuRule, Mode, Prefer};
 use rerun_proto::cpu::{CpuTopology, Llc, LogicalCpu};
 use rerun_proto::profile::{LaunchProfile, Method, Priority, ProfileId, encode};
 
@@ -67,7 +67,7 @@ pub(super) fn profile(cpu: Option<CpuRule>, priority: Option<Priority>) -> Launc
         bitness: Bitness::X64,
         priority,
         watch_timeout_s: 120,
-        cpu,
+        cpu: cpu.map(CpuLimit::Rule),
         run: None,
         args: Vec::new(),
     }

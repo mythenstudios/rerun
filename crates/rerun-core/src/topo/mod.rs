@@ -64,6 +64,7 @@ use crate::prim::{
     self, GameBuild, LaunchArgText, LaunchMethodSpec, MethodSpec, PackageRefusal, PlanCtx, Step,
 };
 use crate::sys::SysErrorKind;
+use rerun_proto::cpu::rule::CpuLimit;
 
 /// The Topos of the index that name this Steam app, sorted by ID.
 pub fn topos_for(catalog: &Catalog, app_id: u32) -> Vec<&Topo> {
@@ -1095,6 +1096,17 @@ pub enum EngineError {
         txn: crate::journal::TxnId,
         /// The step kind of the part.
         step: StepKind,
+    },
+    /// The live launch profile holds a hand pick of processors (ADR 0033) and the plan would
+    /// keep it: this version plans no pick and never keeps one as if it were a rule (slice
+    /// K-2 adds keeping it, checked against the layout). A new rule replaces it instead.
+    #[error(
+        "the launch profile of transaction {txn} holds your own pick of processors, which this \
+         version cannot keep; set a CPU rule, or undo {txn} first"
+    )]
+    KeptPick {
+        /// The transaction.
+        txn: crate::journal::TxnId,
     },
     /// The executable this plan is for differs from the one a live transaction installed
     /// package files or set compatibility flags for (user decision E4 b).
@@ -2162,13 +2174,34 @@ fn compose_launch(
         return Ok(None);
     }
     let lp = launch.as_ref().map_err(|p| EngineError::Launch(*p))?;
+    // ADR 0033, until slice K-2: a live hand pick is never kept as a rule part. A new rule part
+    // replaces it (the warning as for any live rule part; the revert restores its bytes); a
+    // plan that would keep it is refused.
+    if let Some(k) = c
+        .kept
+        .filter(|k| matches!(k.profile.cpu, Some(CpuLimit::Pick(_))))
+    {
+        if c.rule.is_none() {
+            return Err(EngineError::KeptPick { txn: k.txn });
+        }
+        warnings.push(Warning::ReplacesRule { txn: k.txn });
+    }
     let kept_rule = c
         .kept
-        .filter(|k| k.profile.cpu.is_some() || k.profile.priority.is_some())
+        .filter(|k| match &k.profile.cpu {
+            Some(CpuLimit::Pick(_)) => false,
+            Some(CpuLimit::Rule(_)) => true,
+            None => k.profile.priority.is_some(),
+        })
         .map(|k| Part {
             value: RulePart {
                 method: MethodSpec::of_method(k.profile.method),
-                cpu: k.profile.cpu.as_ref().map(prim::CpuRuleSpec::of_rule),
+                cpu: k
+                    .profile
+                    .cpu
+                    .as_ref()
+                    .and_then(CpuLimit::rule)
+                    .map(prim::CpuRuleSpec::of_rule),
                 priority: k.profile.priority.map(prim::PrioritySpec::of_priority),
             },
             from: PartFrom::Kept(k.txn),

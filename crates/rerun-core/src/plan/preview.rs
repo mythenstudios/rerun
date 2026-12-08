@@ -32,7 +32,7 @@
 
 use std::fmt;
 
-use rerun_proto::cpu::rule::{Bitness, CpuRule, Mode, Prefer, PreferL3};
+use rerun_proto::cpu::rule::{Bitness, CpuLimit, CpuRule, Mode, Prefer, PreferL3};
 use rerun_proto::profile::{self as proto, LaunchProfile, Method, Priority};
 
 use super::{
@@ -243,7 +243,8 @@ pub struct ProfileShown {
     pub bitness: &'static str,
     /// The priority class, if the profile sets one.
     pub priority: Option<&'static str>,
-    /// The CPU rule in the words of `docs/02-topo-format.md`, if the profile has one.
+    /// The CPU limit, if the profile has one: a rule in the words of `docs/02-topo-format.md`,
+    /// or a hand pick (`pick group …, mask 0x…, mode …, layout …`, ADR 0033).
     pub cpu: Option<String>,
     /// `direct` and the started program (`run`, else `start`) is not the main executable of
     /// root 0 (folded): a launcher; the check covers it, not the game (ADR 0022 amendment
@@ -421,6 +422,25 @@ fn old(o: &FileState) -> (String, u64, String) {
 }
 
 /// The CPU rule in the words of `docs/02-topo-format.md`.
+/// The CPU limit of a decoded profile in words: a rule's fields, or a hand pick's group, mask,
+/// mode and layout as the profile holds them. Core plans no pick before slice K-2 (ADR 0033);
+/// a profile with one is shown as it is, never as a rule.
+fn limit_words(c: &CpuLimit) -> String {
+    match c {
+        CpuLimit::Rule(r) => cpu_words(r),
+        CpuLimit::Pick(p) => format!(
+            "pick group {}, mask 0x{:x}, mode {}, layout {}",
+            p.group,
+            p.mask,
+            match p.mode {
+                Mode::Hard => "hard",
+                Mode::Soft => "soft",
+            },
+            p.layout
+        ),
+    }
+}
+
 fn cpu_words(r: &CpuRule) -> String {
     let max = r
         .max_threads
@@ -487,7 +507,7 @@ fn profile_of(plan: &Plan, path: &crate::path::RelPath, bytes: &[u8]) -> Profile
             Priority::AboveNormal => "above_normal",
             Priority::High => "high",
         }),
-        cpu: p.cpu.as_ref().map(cpu_words),
+        cpu: p.cpu.as_ref().map(limit_words),
         launcher,
         stub,
         decoded: p,

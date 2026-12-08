@@ -1,6 +1,6 @@
 # ADR 0022 · Launch profiles and rerun-launch
 
-**Status:** accepted · 2026-11-08, amended the same day by the review of P3-1a (M1, M2, B-2, B-3), by P3-1b (the shim as built; B-2 without the group affinity attribute) and by P3-2 (post-launch check, result file); amended by P3-3 (2026-11-08, the `launch_method` planner), P3-4 (2026-11-09, the `watch` method) P4-13 (2026-11-11, `exclude_first` and profile format 2) and P5-OE (2026-11-25, slice O-2a: profile format 3, `run`, `args`, the result lines `run=yes` and `steam_start`) · extends ADR 0006, ADR 0008, ADR 0010 · phase 3, steps P3-1 (P3-1a: `rerun-proto`; P3-1b: the shim), P3-2, P3-3 and P3-4
+**Status:** accepted · 2026-11-08, amended the same day by the review of P3-1a (M1, M2, B-2, B-3), by P3-1b (the shim as built; B-2 without the group affinity attribute) and by P3-2 (post-launch check, result file); amended by P3-3 (2026-11-08, the `launch_method` planner), P3-4 (2026-11-09, the `watch` method) P4-13 (2026-11-11, `exclude_first` and profile format 2) P5-OE (2026-11-25, slice O-2a: profile format 3, `run`, `args`, the result lines `run=yes` and `steam_start`) and P5-CPUMAP (2026-12-08, slice K-1: the pick branch `cpu=pick` of profile format 3, the result reason `layout_changed`) · extends ADR 0006, ADR 0008, ADR 0010 · phase 3, steps P3-1 (P3-1a: `rerun-proto`; P3-1b: the shim), P3-2, P3-3 and P3-4
 
 ## Context
 Phase 3 starts a Steam game through `rerun-launch.exe` with a CPU rule (`docs/04-launch-methods.md`, `docs/08-roadmap.md`). The shim depends on `windows-sys` and `rerun-proto` only (ADR 0006): everything it shares with `rerun-core` (the rule selection, the profile format) must live in `rerun-proto`, without serde. The selection has to run in the shim at every start, because CPU Set IDs are runtime values (ADR 0010). `docs/03-cpu-topology.md` left four points open: LP E-cores were "never for games" without a step that removes them, the group of step 1 was "group 0 (or the largest)", step 5 said "truncate to 32" for a 32-bit game, and the SMT example of the plan (4 cores × 2 threads) contradicted step 6 ("cores before SMT siblings"). For the shim itself the plan review (P3 plan, conditions B1–B4, B13; decisions D1–D3, D5) asked for decisions before P3-1b, among them two Win32 questions: how a hard mask reaches a group other than 0 (B4), and whether a 32-bit game is limited by a count or by indices (B6).
@@ -357,3 +357,49 @@ The journal never embeds an op: a record names the op by its index and is bounde
 
 ### O-2b (2026-11-26): options produce `run` and `args`
 Since slice O-2b the Topo engine writes `run` and `args` from option values (`start`, `launch_args`) into the one profile of the game, keeping the parts of the live profile a plan does not set (ADR 0032 amendment P5-OE, "Slice O-2b as built"). Nothing in the shim, the profile format or the result changes. The preview names each part's origin and says what every fallback starts (Steam's own command, `launch.start`).
+
+## Amendment P5-CPUMAP (2026-12-08): a hand pick in profile format 3 (slice K-1, as built)
+
+Plan `P5-CPUMAP` with the user decisions of 2026-11-27 (D1 a, D2 b, and the lead's format decision below); ADR 0033 records the feature. This amendment records the profile, the shim and the result as built in slice K-1; the planner, the CLI and the app follow in K-2 and K-3.
+
+### No format 4: a third branch of format 3
+- Format 3 is not frozen yet (R5 is open), so it gets, next to `cpu=none` and `cpu=rule`, a third branch `cpu=pick` with exactly four keys in this order, in place of the seven rule keys: `cpu.group` (canonical decimal `0..=65535`), `cpu.mask` (1 to 16 lower-case hex digits, no leading zero, not 0), `cpu.mode` (`hard`/`soft`), `cpu.layout` (exactly 16 lower-case hex digits). "Every key always present" holds per branch, as for `cpu=none` since format 1. `PROFILE_FORMAT` stays 3, `PROFILE_FORMATS` stays 1, 2, 3; every existing format-3 file and every golden keeps its bytes, and an existing profile that decodes to the profile a plan would write stays as it is (user decision 2026-11-26).
+- Formats 1 and 2 do not know a pick: `cpu=pick` there is `BadValue { key: "cpu" }`, a pick key `UnknownKey`. The codec also refuses `bitness=x86` with a mask bit at index 32 or above (`PickBeyondX86`, on the mask line; B6). Whether the group and the processors exist is not the codec's question: the layout decides at the start.
+- This is not a content-chosen format (amendment P4-13): the format stays 3 for every profile; a new value of `cpu` selects a branch, as `none` did. An older shim reading `cpu=pick` refuses it as `BadValue` (`profile_invalid`) and starts the game unchanged (D3); CLI and shim come from one build, and the alpha is private, so this is accepted.
+- `LaunchProfile.cpu` is `Option<CpuLimit>`, `CpuLimit::{Rule(CpuRule), Pick(CpuPick)}` (`rerun_proto::cpu::rule`), `CpuLimit::mode`. `CpuPick { group, mask, mode, layout }` and `Layout` live in `rerun_proto::cpu::pick`.
+- Example (the pick of CPU 2 to 15 on the developer machine's 5950X):
+  ```text
+  rerun-profile 3
+  method=direct
+  start=C:\Program Files (x86)\Steam\steamapps\common\Far Cry 2\bin\FarCry2.exe
+  target=C:\Program Files (x86)\Steam\steamapps\common\Far Cry 2\bin\FarCry2.exe
+  bitness=x86
+  priority=none
+  watch_timeout_s=120
+  cpu=pick
+  cpu.group=0
+  cpu.mask=fffc
+  cpu.mode=hard
+  cpu.layout=991dd876c95e1653
+  run=none
+  args=none
+  ```
+
+### The layout fingerprint, procedure v1, is part of the format
+- `rerun_proto::cpu::pick::layout(t)`: the topology is validated, then FNV-1a 64 runs over the byte stream `b"rerun-layout\0"`, the version byte `1`, the processor count (`u32` LE), per logical processor in `(group, index)` order its group (`u16` LE), index (`u8`), core (`u32` LE), LLC (`u32` LE) and efficiency class (`u8`), and per LLC its level (`u8`) and size (`u64` LE). Never a CPU Set ID (a runtime value). It is a change detector, not a security boundary (the profile is user-writable, D2).
+- The procedure is part of profile format 3: a profile stores the value, the shim recomputes it at every start with v1. Changing the procedure (a field, the order, the hash) means a new profile format, whose shim still computes v1 for format-3 files. `crates/rerun-core/tests/cpu_layout.rs` pins the value of every CPU fixture (computed independently from the JSON); `rerun-proto` pins the byte stream of a one-core topology and the FNV-1a test vectors.
+
+### The shim
+- `limit_of` takes the rule's selection (`select`) or the pick's (`pick::resolve`, the same `Selection`: group, mask, CPU Set IDs in index order, threads, of), so the hard and soft limit, the read-back and the post-launch check are those of a rule, for `direct` and `watch`.
+- `resolve` validates the topology (`PickError::Invalid` → `topology_invalid`), compares the layout (`LayoutChanged` → the new reason `layout_changed`), then refuses defensively a mask with a bit at 32 or above for x86 (`Bitness`) and a mask that names a processor the group lacks, or a group the machine lacks, or 0 (`Missing`); both → `selection_empty`. `Missing` is reachable only through a hand-edited profile (the codec does not know the topology), `Bitness` not at all through the codec. LP E-cores may be picked (ADR 0033, D2 b).
+- On `layout_changed` Steam's command starts unchanged, like every fallback (no limit, no priority, no `run`, no `args`). A pick is never mapped onto another layout.
+- Size: the release `rerun-launch.exe` grew from 412,672 to 422,912 bytes (+10,240) (`cargo build -p rerun-launch --release`, Windows 11 build 26300), well below 1 MiB.
+
+### Result file (format 1, additive)
+- Reason `layout_changed` (no code), with `method=direct` or `method=watch`. An older reader sets such a file aside as unreadable (harmless).
+
+### Core in K-1
+Core plans no pick yet. Where it reads a profile's CPU limit it handles a pick explicitly, never as a rule: the preview words it as `pick group …, mask 0x…, mode …, layout …`; `prim::on_this_machine` shows a pick as no rule (its readout with the layout check comes with K-2); the Topo engine refuses a plan that would keep a live pick (`EngineError::KeptPick`) and lets a new rule replace it with the `ReplacesRule` warning (the revert restores the pick's bytes).
+
+### Tests
+[F] `cpu/pick/tests.rs` (stream, mutation per field, resolve, random topologies), `tests/cpu_layout.rs` (pinned values), the codec (the pick golden, every refusal, formats 1 and 2, mutations; every existing golden unchanged), the result codec (`layout_changed`), the shim (`run/pick_tests.rs`, `watch_tests.rs`: `direct` and `watch` with a pick, `layout_changed` after a topology swap, the defensive refusals), the Topo engine (LO17). The fixture `ryzen9-5950x-smt-off.json` adds its lines to `select.golden` (no existing line changed). [DEV] fingerprint stability and a pick on a real game (docs/09, D-1).
