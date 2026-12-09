@@ -30,6 +30,9 @@ use rerun_proto::profile::{
     decode as decode_profile, encode as encode_profile,
 };
 
+/// `true` from the first release on (the same constant as `rerun-core`'s `freeze`).
+const FROZEN_1_RELEASED: bool = false;
+
 fn changed(what: &str) -> String {
     format!(
         "format change: {what}. A frozen format-1 fixture no longer reads; add a new format \
@@ -75,7 +78,14 @@ fn files(format: &str, ext: &str) -> Vec<(String, Vec<u8>)> {
 fn bless(format: &str, name: &str, bytes: &[u8]) {
     let over = match std::env::var("RERUN_BLESS_FROZEN").ok().as_deref() {
         Some("1") => false,
-        Some("overwrite") => true,
+        Some("overwrite") => {
+            // Never in CI, and never once format 1 is released (ADR 0034 section 2).
+            assert!(
+                !FROZEN_1_RELEASED && std::env::var_os("CI").is_none(),
+                "RERUN_BLESS_FROZEN=overwrite is refused: in CI, or after the first release, a                  frozen fixture is never replaced; add a new format version"
+            );
+            true
+        }
         _ => return,
     };
     let p = dir(format).join(name);
@@ -305,35 +315,87 @@ fn skipped(reason: SkipReason) -> Outcome {
     }
 }
 
-/// Every reason of the result file, by its name in the file.
-const REASONS: &[&str] = &[
-    "profile_missing",
-    "profile_unreadable",
-    "profile_reparse_point",
-    "profile_not_a_file",
-    "profile_invalid",
-    "method_unsupported",
-    "path_mismatch",
-    "topology_unavailable",
-    "topology_invalid",
-    "selection_empty",
-    "layout_changed",
-    "mask_too_wide",
-    "spawn_failed",
-    "job_failed",
-    "read_back_failed",
-    "mismatch",
-    "cpu_sets_failed",
-    "resume_failed",
-    "elevation_required",
-    "run_failed",
-    "target_not_found",
-    "job_ineffective",
-    "target_elevated",
-    "target_denied",
-    "search_failed",
-    "priority_failed",
-];
+/// Every reason of the result file. Exhaustive on purpose: a new `SkipReason` does not compile
+/// until `reason_ix` names it with the next number, and `every_reason_is_listed_once` fails until
+/// `every_reason` holds it, so `frozen_results_cover_every_reason_and_every_line` asks for a
+/// fixture of it.
+const REASON_KINDS: usize = 26;
+
+fn reason_ix(r: SkipReason) -> usize {
+    match r {
+        SkipReason::ProfileMissing => 0,
+        SkipReason::ProfileUnreadable { .. } => 1,
+        SkipReason::ProfileReparsePoint => 2,
+        SkipReason::ProfileNotAFile => 3,
+        SkipReason::ProfileInvalid => 4,
+        SkipReason::MethodUnsupported => 5,
+        SkipReason::PathMismatch => 6,
+        SkipReason::TopologyUnavailable => 7,
+        SkipReason::TopologyInvalid => 8,
+        SkipReason::SelectionEmpty => 9,
+        SkipReason::LayoutChanged => 10,
+        SkipReason::MaskTooWide => 11,
+        SkipReason::SpawnFailed { .. } => 12,
+        SkipReason::JobFailed { .. } => 13,
+        SkipReason::ReadBackFailed { .. } => 14,
+        SkipReason::Mismatch => 15,
+        SkipReason::CpuSetsFailed { .. } => 16,
+        SkipReason::ResumeFailed { .. } => 17,
+        SkipReason::ElevationRequired => 18,
+        SkipReason::RunFailed { .. } => 19,
+        SkipReason::TargetNotFound => 20,
+        SkipReason::JobIneffective => 21,
+        SkipReason::TargetElevated => 22,
+        SkipReason::TargetDenied { .. } => 23,
+        SkipReason::SearchFailed { .. } => 24,
+        SkipReason::PriorityFailed { .. } => 25,
+    }
+}
+
+fn every_reason() -> Vec<SkipReason> {
+    let code = 87;
+    vec![
+        SkipReason::ProfileMissing,
+        SkipReason::ProfileUnreadable { code },
+        SkipReason::ProfileReparsePoint,
+        SkipReason::ProfileNotAFile,
+        SkipReason::ProfileInvalid,
+        SkipReason::MethodUnsupported,
+        SkipReason::PathMismatch,
+        SkipReason::TopologyUnavailable,
+        SkipReason::TopologyInvalid,
+        SkipReason::SelectionEmpty,
+        SkipReason::LayoutChanged,
+        SkipReason::MaskTooWide,
+        SkipReason::SpawnFailed { code },
+        SkipReason::JobFailed { code },
+        SkipReason::ReadBackFailed { code },
+        SkipReason::Mismatch,
+        SkipReason::CpuSetsFailed { code },
+        SkipReason::ResumeFailed { code },
+        SkipReason::ElevationRequired,
+        SkipReason::RunFailed { code },
+        SkipReason::TargetNotFound,
+        SkipReason::JobIneffective,
+        SkipReason::TargetElevated,
+        SkipReason::TargetDenied { code },
+        SkipReason::SearchFailed { code },
+        SkipReason::PriorityFailed { code },
+    ]
+}
+
+#[test]
+fn every_reason_is_listed_once() {
+    let mut seen = vec![0u32; REASON_KINDS];
+    for r in every_reason() {
+        seen[reason_ix(r)] += 1;
+    }
+    assert!(
+        seen.iter().all(|n| *n == 1),
+        "{}",
+        changed(&format!("a result reason is not listed once ({seen:?})"))
+    );
+}
 
 fn results() -> Vec<(String, LaunchResult)> {
     let hard = AppliedCpu {
@@ -408,37 +470,8 @@ fn results() -> Vec<(String, LaunchResult)> {
     let mut r = result(applied(Some(hard), Some(Priority::Normal), Check::Ok));
     r.method = Some(Method::Watch);
     add("applied-watch", r);
-    for name in REASONS {
-        let code = 87;
-        let reason = match *name {
-            "profile_missing" => SkipReason::ProfileMissing,
-            "profile_unreadable" => SkipReason::ProfileUnreadable { code },
-            "profile_reparse_point" => SkipReason::ProfileReparsePoint,
-            "profile_not_a_file" => SkipReason::ProfileNotAFile,
-            "profile_invalid" => SkipReason::ProfileInvalid,
-            "method_unsupported" => SkipReason::MethodUnsupported,
-            "path_mismatch" => SkipReason::PathMismatch,
-            "topology_unavailable" => SkipReason::TopologyUnavailable,
-            "topology_invalid" => SkipReason::TopologyInvalid,
-            "selection_empty" => SkipReason::SelectionEmpty,
-            "layout_changed" => SkipReason::LayoutChanged,
-            "mask_too_wide" => SkipReason::MaskTooWide,
-            "spawn_failed" => SkipReason::SpawnFailed { code },
-            "job_failed" => SkipReason::JobFailed { code },
-            "read_back_failed" => SkipReason::ReadBackFailed { code },
-            "mismatch" => SkipReason::Mismatch,
-            "cpu_sets_failed" => SkipReason::CpuSetsFailed { code },
-            "resume_failed" => SkipReason::ResumeFailed { code },
-            "elevation_required" => SkipReason::ElevationRequired,
-            "run_failed" => SkipReason::RunFailed { code },
-            "target_not_found" => SkipReason::TargetNotFound,
-            "job_ineffective" => SkipReason::JobIneffective,
-            "target_elevated" => SkipReason::TargetElevated,
-            "target_denied" => SkipReason::TargetDenied { code },
-            "search_failed" => SkipReason::SearchFailed { code },
-            "priority_failed" => SkipReason::PriorityFailed { code },
-            other => panic!("{other}"),
-        };
+    for reason in every_reason() {
+        let name = reason.name();
         let mut r = result(skipped(reason));
         if reason.watch_only() {
             r.method = Some(Method::Watch);
@@ -799,7 +832,7 @@ fn frozen_results_cover_every_reason_and_every_line() {
             }
         }
     }
-    let want: BTreeSet<String> = REASONS.iter().map(|s| (*s).to_owned()).collect();
+    let want: BTreeSet<String> = every_reason().iter().map(|r| r.name().to_owned()).collect();
     assert_eq!(
         reasons,
         want,

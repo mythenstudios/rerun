@@ -408,21 +408,97 @@ fn txns() -> Vec<Txn> {
     ]
 }
 
-/// The expected states, by transaction.
-const EXPECT: &[(&str, &str)] = &[
-    ("00000001-00000000000000ab", "Closed(Reverted)"),
-    ("00000002-00000000000000ab", "Closed(Forgotten)"),
-    ("00000003-00000000000000ab", "Closed(RolledBack)"),
-    ("00000004-00000000000000ab", "Closed(Reverted)"),
-    ("00000005-00000000000000ab", "Closed(Reverted)"),
+/// The transactions of the fixtures, in order.
+const TXNS: &[&str] = &[
+    "00000001-00000000000000ab",
+    "00000002-00000000000000ab",
+    "00000003-00000000000000ab",
+    "00000004-00000000000000ab",
+    "00000005-00000000000000ab",
 ];
+
+/// The folder names the read side of the forget marker and the purge tombstone is pinned with.
+const MARKED: &str = "00000006-00000000000000ab";
+const PURGED: &str = "00000007-00000000000000ab";
+const PURGED_OTHER_HEAD: &str = "00000008-00000000000000ab";
+
+/// A fake system with `files` (name, bytes) below `journal\<txn>` for every entry.
+/// The files of one folder, by name.
+type Files = Vec<(String, Vec<u8>)>;
+
+fn world(files: &[(&str, Files)]) -> FakeSystem {
+    let sys = FakeSystem::builder().dir(LAD).build().unwrap();
+    for (txn, fs) in files {
+        for (file, bytes) in fs {
+            sys.fake_fs()
+                .put_file(Path::new(&format!(r"{JDIR}\{txn}\{file}")), bytes)
+                .unwrap();
+        }
+    }
+    sys
+}
+
+/// The files of the first `k` records of `txn` (the prefix a crash leaves): the head, records
+/// `0001..k` and the backups of the ops that have an intent among them.
+fn prefix(txn: &str, k: usize) -> Vec<(String, Vec<u8>)> {
+    let head = freeze::read(FORMAT, &format!("{txn}/head.json"));
+    let h = sha(&head);
+    let mut out = vec![("head.json".to_owned(), head)];
+    let mut intents = Vec::new();
+    for n in 1..=k {
+        let name = format!("{n:04}.json");
+        let bytes = freeze::read(FORMAT, &format!("{txn}/{name}"));
+        let n16 = u16::try_from(n).unwrap();
+        if let Record::Intent { op, .. } = record::decode(&bytes, n16, &h).unwrap() {
+            intents.push(op);
+        }
+        out.push((name, bytes));
+    }
+    for (file, bytes) in freeze::files_any(FORMAT, txn, "bin") {
+        let op: u16 = file
+            .trim_start_matches("op-")
+            .trim_end_matches(".bin")
+            .parse()
+            .unwrap();
+        if intents.contains(&op) {
+            out.push((file, bytes));
+        }
+    }
+    out
+}
+
+fn record_count(txn: &str) -> usize {
+    freeze::files(FORMAT, txn, "json")
+        .iter()
+        .filter(|(f, _)| {
+            f.strip_suffix(".json")
+                .is_some_and(|s| s.parse::<u16>().is_ok())
+        })
+        .count()
+}
+
+/// The state the real reader gives the first `k` records, and whether `resume` takes it.
+fn state_of_prefix(txn: &str, k: usize) -> (String, bool) {
+    let sys = world(&[(txn, prefix(txn, k))]);
+    let app = AppDir::open(&sys, Create::IfMissing).unwrap().unwrap();
+    let j = Journal::new(&app, InstanceTag::fixed(1));
+    let id: TxnId = txn.parse().unwrap();
+    let v = j.load(&id, VerifyBackups::Hash).unwrap();
+    assert!(
+        v.anomaly.is_none(),
+        "{}",
+        changed(format!("{txn} with {k} records has an anomaly"))
+    );
+    let resumable = j.lock().unwrap().resume(&id).is_ok();
+    (format!("{:?}", v.state), resumable)
+}
 
 #[test]
 fn bless_frozen_journal() {
     if !freeze::blessing() {
         return;
     }
-    let _p = Production::on();
+    let _p = freeze::Production::on();
     for t in txns() {
         let plan: Plan = serde_json::from_value(t.head).unwrap_or_else(|e| panic!("{}: {e}", t.id));
         let head = plan.encode().unwrap_or_else(|e| panic!("{}: {e}", t.id));
@@ -437,44 +513,55 @@ fn bless_frozen_journal() {
             freeze::bless(FORMAT, &format!("{}/op-{op:04}.bin", t.id), data);
         }
     }
-    let expect: serde_json::Map<String, Value> = EXPECT
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), json!(v)))
-        .collect();
+    // The state of every prefix, as the reader gives it today.
+    let mut expect = serde_json::Map::new();
+    for txn in TXNS {
+        let states: Vec<String> = (0..=record_count(txn))
+            .map(|k| state_of_prefix(txn, k).0)
+            .collect();
+        expect.insert(
+            (*txn).to_owned(),
+            json!({"final": states.last().unwrap(), "prefixes": states}),
+        );
+    }
     let mut b = serde_json::to_vec_pretty(&expect).unwrap();
     b.push(b'\n');
     freeze::bless(FORMAT, "expect.json", &b);
-    // The forget marker of a damaged transaction holds the hex of its head hash.
-    let head = freeze::dir(FORMAT).join("00000002-00000000000000ab/head.json");
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "bless helper: reads its own fixture"
-    )]
-    let head = std::fs::read(head).unwrap();
+    // The forget marker holds the hex of the head hash it covers (empty: a folder without a
+    // head); the purge tombstone follows the same rule.
+    let hash_of = |txn: &str| hex(&sha(&freeze::read(FORMAT, &format!("{txn}/head.json"))));
     freeze::bless(
         FORMAT,
-        "markers/00000002-00000000000000ab.forgotten",
-        hex(&sha(&head)).as_bytes(),
+        &format!("markers/{}.forgotten", TXNS[1]),
+        hash_of(TXNS[1]).as_bytes(),
     );
-    freeze::bless(FORMAT, "markers/00000003-00000000000000ab.forgotten", b"");
+    freeze::bless(FORMAT, &format!("markers/{}.forgotten", TXNS[2]), b"");
+    freeze::bless(FORMAT, &format!("markers/{MARKED}.forgotten"), b"");
+    freeze::bless(
+        FORMAT,
+        &format!("tombstones/{PURGED}.purge"),
+        hash_of(TXNS[0]).as_bytes(),
+    );
+    freeze::bless(
+        FORMAT,
+        &format!("tombstones/{PURGED_OTHER_HEAD}.purge"),
+        hex(&[0u8; 32]).as_bytes(),
+    );
+    // The names of a temp file and of its `.old` (ADR 0017): a later build finds the leftover
+    // `.old` of an interrupted or mapped replace by the tmp name the record holds.
+    freeze::bless(
+        FORMAT,
+        "tmp-names.txt",
+        format!(
+            "tmp={}\nold={}\n",
+            TmpName::new(0xab, 1),
+            TmpName::new(0xab, 1).old().as_str()
+        )
+        .as_bytes(),
+    );
 }
 
 // ---------- the freeze ----------
-
-struct Production;
-
-impl Production {
-    fn on() -> Self {
-        crate::policy::registry::layers::knob::production(true);
-        Self
-    }
-}
-
-impl Drop for Production {
-    fn drop(&mut self) {
-        crate::policy::registry::layers::knob::production(false);
-    }
-}
 
 #[expect(
     clippy::disallowed_methods,
@@ -510,22 +597,16 @@ fn contents(txn: &str) -> Vec<(String, Vec<u8>)> {
 
 #[test]
 fn frozen_transactions_load_to_their_state_through_the_real_reader() {
-    let _p = Production::on();
+    let _p = freeze::Production::on();
     let names = folders();
     assert_eq!(
-        names.len(),
-        EXPECT.len(),
+        names,
+        TXNS,
         "{}",
-        changed("a frozen transaction folder is missing")
+        changed("a frozen transaction folder is missing or new")
     );
-    let sys = FakeSystem::builder().dir(LAD).build().unwrap();
-    for n in &names {
-        for (file, bytes) in contents(n) {
-            sys.fake_fs()
-                .put_file(Path::new(&format!(r"{JDIR}\{n}\{file}")), &bytes)
-                .unwrap();
-        }
-    }
+    let all: Vec<(&str, Files)> = names.iter().map(|n| (n.as_str(), contents(n))).collect();
+    let sys = world(&all);
     let app = AppDir::open(&sys, Create::IfMissing).unwrap().unwrap();
     let j = Journal::new(&app, InstanceTag::fixed(1));
     let want = expect();
@@ -534,9 +615,12 @@ fn frozen_transactions_load_to_their_state_through_the_real_reader() {
         let v = j
             .load(&id, VerifyBackups::Hash)
             .unwrap_or_else(|e| panic!("{}", changed(format!("{n} no longer loads: {e}"))));
+        let fin = want[n.as_str()]["final"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{}", changed(format!("expect.json has no entry for {n}"))));
         assert_eq!(
             format!("{:?}", v.state),
-            want[n.as_str()].as_str().unwrap(),
+            fin,
             "{}",
             changed(format!("{n} reads as another state"))
         );
@@ -563,11 +647,211 @@ fn frozen_transactions_load_to_their_state_through_the_real_reader() {
     }
     // The listing agrees (every folder is a transaction, nothing is foreign or purging).
     let l = j.list().unwrap();
-    assert_eq!((l.txns.len(), l.foreign, l.purging), (names.len(), 0, 0));
-    assert!(
-        l.txns.iter().all(|t| t.view.is_ok()),
+    assert_eq!(
+        (l.txns.len(), l.foreign, l.purging),
+        (names.len(), 0, 0),
         "{}",
-        changed("a listed transaction is an error")
+        changed("the listing of the frozen transactions differs")
+    );
+    assert!(
+        l.txns.iter().all(|t| t.view.is_ok() && !t.forgotten),
+        "{}",
+        changed("a listed transaction is an error or forgotten")
+    );
+}
+
+/// What a crash leaves: every prefix of every frozen transaction (the head, records `0001..k`,
+/// the backups whose intent is among them) reads as it did, and one that is not closed is still
+/// taken by `resume`, so a transaction applied by format 1 stays revertable by a later build.
+#[test]
+fn every_prefix_of_a_frozen_transaction_reads_as_frozen_and_open_ones_stay_revertable() {
+    let want = expect();
+    for txn in TXNS {
+        let states: Vec<&str> = want[*txn]["prefixes"]
+            .as_array()
+            .unwrap_or_else(|| {
+                panic!(
+                    "{}",
+                    changed(format!("expect.json has no prefixes of {txn}"))
+                )
+            })
+            .iter()
+            .map(|s| s.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            states.len(),
+            record_count(txn) + 1,
+            "{}",
+            changed(format!("{txn}: a prefix has no expected state"))
+        );
+        for (k, state) in states.iter().enumerate() {
+            let (got, resumable) = state_of_prefix(txn, k);
+            assert_eq!(
+                &got,
+                state,
+                "{}",
+                changed(format!("{txn} with {k} records reads as another state"))
+            );
+            assert_eq!(
+                resumable,
+                matches!(got.as_str(), "Empty" | "Open" | "Applied"),
+                "{}",
+                changed(format!(
+                    "{txn} with {k} records: resume differs from its state"
+                ))
+            );
+        }
+    }
+    // The first transaction goes through every state a transaction has before it closes.
+    let t1: Vec<&str> = want[TXNS[0]]["prefixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s.as_str().unwrap())
+        .collect();
+    for s in ["Empty", "Open", "Applied", "Closed(Reverted)"] {
+        assert!(
+            t1.contains(&s),
+            "{}",
+            changed(format!("no prefix of the first transaction is {s}"))
+        );
+    }
+    // The helper batch is open between its batch record and `Applied`.
+    let t4: Vec<&str> = want[TXNS[3]]["prefixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        t4[3],
+        "Open",
+        "{}",
+        changed("a half-done helper batch is open")
+    );
+}
+
+/// A leftover `.old` of a replace stays findable by a later build: the record holds the temp
+/// name, and the name of its `.old` follows from it (ADR 0017, `TmpName::old`).
+#[test]
+fn the_temp_name_of_a_record_and_its_old_file_keep_their_names() {
+    let text = String::from_utf8(freeze::read(FORMAT, "tmp-names.txt")).unwrap();
+    let (tmp, old) = (
+        text.lines().next().unwrap().trim_start_matches("tmp="),
+        text.lines().nth(1).unwrap().trim_start_matches("old="),
+    );
+    let t = TmpName::new(0xab, 1);
+    assert_eq!(
+        t.to_string(),
+        tmp,
+        "{}",
+        changed("a temp name is spelled differently")
+    );
+    assert_eq!(
+        t.old().as_str(),
+        old,
+        "{}",
+        changed("the name of a `.old` file differs")
+    );
+    // Transaction 1 records that temp name for op 1 and a `.old` left behind.
+    let h = sha(&freeze::read(FORMAT, &format!("{}/head.json", TXNS[0])));
+    let r = record::decode(
+        &freeze::read(FORMAT, &format!("{}/0003.json", TXNS[0])),
+        3,
+        &h,
+    )
+    .unwrap();
+    let Record::Intent { tmp: Some(got), .. } = r else {
+        panic!(
+            "{}",
+            changed("record 3 of transaction 1 is no intent with a temp name")
+        );
+    };
+    assert_eq!(
+        got.to_string(),
+        tmp,
+        "{}",
+        changed("the recorded temp name differs")
+    );
+    let d = record::decode(
+        &freeze::read(FORMAT, &format!("{}/0004.json", TXNS[0])),
+        4,
+        &h,
+    )
+    .unwrap();
+    assert!(
+        matches!(d, Record::Done { old_left: true, .. }),
+        "{}",
+        changed("record 4 of transaction 1 no longer says a `.old` was left")
+    );
+}
+
+/// The read side of the forget marker and of the purge tombstone (user decisions D2 and P5-6d):
+/// a marker covers the head it names (an empty one: a folder without a head), a tombstone that
+/// applies hides the transaction.
+#[test]
+fn a_frozen_marker_and_tombstone_are_read_by_the_listing() {
+    let m = |n: &str| freeze::read(FORMAT, &format!("markers/{n}.forgotten"));
+    let t = |n: &str| freeze::read(FORMAT, &format!("tombstones/{n}.purge"));
+    let put = |sys: &FakeSystem, file: String, bytes: &[u8]| {
+        sys.fake_fs()
+            .put_file(Path::new(&format!(r"{JDIR}\{file}")), bytes)
+            .unwrap();
+    };
+    let list = |sys: &FakeSystem| {
+        let app = AppDir::open(sys, Create::Never).unwrap().unwrap();
+        Journal::new(&app, InstanceTag::fixed(1)).list().unwrap()
+    };
+    // A marker with the hash of the head: forgotten. An empty one on a folder with a head: not.
+    let sys = world(&[(TXNS[1], contents(TXNS[1])), (TXNS[2], contents(TXNS[2]))]);
+    put(&sys, format!("{}.forgotten", TXNS[1]), &m(TXNS[1]));
+    put(&sys, format!("{}.forgotten", TXNS[2]), &m(TXNS[2]));
+    let l = list(&sys);
+    let flags: Vec<bool> = l.txns.iter().map(|x| x.forgotten).collect();
+    assert_eq!(
+        flags,
+        [true, false],
+        "{}",
+        changed("a forget marker is read differently")
+    );
+    // An empty marker covers a folder that has no head (a record alone is damaged).
+    let first = freeze::read(FORMAT, &format!("{}/0001.json", TXNS[0]));
+    let sys = world(&[(MARKED, vec![("0001.json".to_owned(), first.clone())])]);
+    put(&sys, format!("{MARKED}.forgotten"), &m(MARKED));
+    let l = list(&sys);
+    assert!(
+        l.txns.len() == 1
+            && l.txns[0].forgotten
+            && l.txns[0]
+                .view
+                .as_ref()
+                .is_ok_and(|v| { format!("{:?}", v.state).starts_with("Damaged") }),
+        "{}",
+        changed("an empty marker no longer covers a folder without a head")
+    );
+    // A tombstone with the hash of the head hides the transaction (a purge is under way); one
+    // with another hash hides nothing.
+    let sys = world(&[(PURGED, contents(TXNS[0]))]);
+    put(&sys, format!("{PURGED}.purge"), &t(PURGED));
+    let l = list(&sys);
+    assert_eq!(
+        (l.txns.len(), l.purging),
+        (0, 1),
+        "{}",
+        changed("a purge tombstone no longer hides its transaction")
+    );
+    let sys = world(&[(PURGED_OTHER_HEAD, contents(TXNS[0]))]);
+    put(
+        &sys,
+        format!("{PURGED_OTHER_HEAD}.purge"),
+        &t(PURGED_OTHER_HEAD),
+    );
+    let l = list(&sys);
+    assert_eq!(
+        (l.txns.len(), l.purging),
+        (1, 0),
+        "{}",
+        changed("a tombstone of another head hides a transaction")
     );
 }
 
@@ -594,49 +878,184 @@ fn frozen_records_read_back_byte_for_byte() {
     }
 }
 
+// Exhaustive on purpose: a new record kind or value of `Observed`, `Closing` or `Before` does
+// not compile until it is named here; its number is then one more than the count below, and
+// `every_record_kind_and_value_is_covered` fails until a frozen fixture holds it.
+const RECORD_KINDS: usize = 9;
+const OBSERVED_VALUES: usize = 5;
+const CLOSING_VALUES: usize = 3;
+const BEFORE_KINDS: usize = 2;
+
+fn record_ix(r: &Record) -> usize {
+    match r {
+        Record::Intent { .. } => 0,
+        Record::Done { .. } => 1,
+        Record::HelperBatch { .. } => 2,
+        Record::Applied { .. } => 3,
+        Record::RevertIntent { .. } => 4,
+        Record::RevertBatch { .. } => 5,
+        Record::RevertDone { .. } => 6,
+        Record::Rebind { .. } => 7,
+        Record::Closed { .. } => 8,
+    }
+}
+
+fn observed_ix(o: Observed) -> usize {
+    match o {
+        Observed::Before => 0,
+        Observed::After => 1,
+        Observed::Drifted => 2,
+        Observed::Foreign => 3,
+        Observed::Kept => 4,
+    }
+}
+
+fn closing_ix(c: Closing) -> usize {
+    match c {
+        Closing::RolledBack => 0,
+        Closing::Reverted => 1,
+        Closing::Forgotten => 2,
+    }
+}
+
+fn before_ix(b: &Before) -> usize {
+    match b {
+        Before::Bin(_) => 0,
+        Before::Inline(_) => 1,
+    }
+}
+
+/// The optional fields of a record that are set or empty, named. No `..`: a new field does not
+/// compile until it is listed here and in the required facts of the test.
+fn facts(r: &Record) -> Vec<String> {
+    let some = |name: &str, set: bool| format!("{name}.{}", if set { "some" } else { "none" });
+    match r {
+        Record::Intent { op: _, tmp, before } => {
+            vec![
+                some("intent.tmp", tmp.is_some()),
+                some("intent.before", before.is_some()),
+            ]
+        }
+        Record::Done {
+            op: _,
+            file_id,
+            old_left,
+        } => {
+            vec![
+                some("done.file_id", file_id.is_some()),
+                format!("done.old_left.{old_left}"),
+            ]
+        }
+        Record::HelperBatch {
+            first: _,
+            last: _,
+            request: _,
+        } => vec![],
+        Record::Applied { ops: _ } => vec![],
+        Record::RevertIntent {
+            op: _,
+            tmp,
+            from,
+            to,
+        } => vec![
+            some("revert_intent.tmp", tmp.is_some()),
+            some("revert_intent.from", from.is_some()),
+            some("revert_intent.to", to.is_some()),
+        ],
+        Record::RevertBatch {
+            first: _,
+            last: _,
+            request,
+        } => {
+            vec![some("revert_batch.request", request.is_some())]
+        }
+        Record::RevertDone {
+            op: _,
+            observed: _,
+            old_left,
+        } => {
+            vec![some("revert_done.old_left", !old_left.is_empty())]
+        }
+        Record::Rebind {
+            root: _,
+            old: _,
+            store: _,
+            store_id: _,
+            id: _,
+            dirs,
+        } => {
+            vec![some("rebind.dirs", !dirs.is_empty())]
+        }
+        Record::Closed { how: _ } => vec![],
+    }
+}
+
 #[test]
 fn every_record_kind_and_value_is_covered() {
-    let mut words = std::collections::BTreeSet::new();
+    let mut kinds = [false; RECORD_KINDS];
+    let mut observed = [false; OBSERVED_VALUES];
+    let mut closing = [false; CLOSING_VALUES];
+    let mut before = [false; BEFORE_KINDS];
+    let mut have = std::collections::BTreeSet::new();
     for n in folders() {
+        let head = sha(&freeze::read(FORMAT, &format!("{n}/head.json")));
         for (file, bytes) in freeze::files(FORMAT, &n, "json") {
-            if file
+            let Some(num) = file
                 .strip_suffix(".json")
-                .is_some_and(|s| s.parse::<u16>().is_ok())
-            {
-                freeze::words(&serde_json::from_slice(&bytes).unwrap(), &mut words);
+                .and_then(|s| s.parse::<u16>().ok())
+            else {
+                continue;
+            };
+            let r = record::decode(&bytes, num, &head).unwrap();
+            kinds[record_ix(&r)] = true;
+            have.extend(facts(&r));
+            match &r {
+                Record::RevertDone { observed: o, .. } => observed[observed_ix(*o)] = true,
+                Record::Closed { how } => closing[closing_ix(*how)] = true,
+                Record::Intent {
+                    before: Some(b), ..
+                } => before[before_ix(b)] = true,
+                _ => {}
             }
         }
     }
-    for w in [
-        "intent",
-        "done",
-        "helper_batch",
-        "applied",
-        "revert_intent",
-        "revert_batch",
-        "revert_done",
-        "rebind",
-        "closed",
-        "bin",
-        "inline",
-        "from",
-        "to",
-        "dirs",
-        "request",
-        "old_left",
-        "=before",
-        "=after",
-        "=drifted",
-        "=foreign",
-        "=kept",
-        "=rolled_back",
-        "=reverted",
-        "=forgotten",
+    for (what, set) in [
+        ("record kind", &kinds[..]),
+        ("Observed value", &observed[..]),
+        ("Closing value", &closing[..]),
+        ("Before kind", &before[..]),
     ] {
         assert!(
-            words.contains(w),
+            set.iter().all(|x| *x),
             "{}",
-            changed(format!("no frozen record uses {w}; add one"))
+            changed(format!("a {what} has no frozen record ({set:?}); add one"))
+        );
+    }
+    for f in [
+        "intent.tmp.some",
+        "intent.tmp.none",
+        "intent.before.some",
+        "intent.before.none",
+        "done.file_id.some",
+        "done.file_id.none",
+        "done.old_left.true",
+        "done.old_left.false",
+        "revert_intent.tmp.some",
+        "revert_intent.tmp.none",
+        "revert_intent.from.some",
+        "revert_intent.from.none",
+        "revert_intent.to.some",
+        "revert_intent.to.none",
+        "revert_batch.request.some",
+        "revert_batch.request.none",
+        "revert_done.old_left.some",
+        "revert_done.old_left.none",
+        "rebind.dirs.some",
+    ] {
+        assert!(
+            have.contains(f),
+            "{}",
+            changed(format!("no frozen record has {f}; add one"))
         );
     }
 }

@@ -14,6 +14,8 @@ match:
 launch:
   chain: [steam, upc, ea-app, rockstar, battlenet, epic, gog-galaxy]
   method: inproc
+  fallback: direct
+  priority: normal
   cpu: { max_threads: 6, report_cores: 6 }
 
 issues:

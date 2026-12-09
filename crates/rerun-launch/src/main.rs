@@ -41,3 +41,6 @@ fn main() {
 fn main() {
     std::process::exit(run::EXIT_HARDENING.cast_signed());
 }
+
+#[cfg(test)]
+mod format_freeze;

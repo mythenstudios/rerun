@@ -14,7 +14,7 @@ match:
 
 launch:
   chain: [steam]
-  method: watch
+  method: ifeo
   fallback: hold
   start: "relic_launcher.exe"
   priority: high

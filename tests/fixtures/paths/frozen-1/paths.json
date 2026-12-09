@@ -20,7 +20,7 @@
   "file.", "file ", "dir./x", "dir /x", " lead", "a. /b",
   "a<b", "a>b", "a|b", "a?b", "a*b", "a\"b",
   "PROGRA~1/x", "GAME~2.EXE",
-  "a\u0001b", "tab\there", "del\u007fx", "c1\u0085x",
+  "a\u0000b", "a\u0001b", "tab\there", "del\u007fx", "c1\u0085x",
   "a\u202egnp.exe", "d3d9\u200b.dll", "\ufeffx", "a\u00a0b", "x\u2215y", "a\u00adb"
  ],
  "root_accepted": [

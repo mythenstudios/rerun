@@ -20,6 +20,6 @@ copy out\format-1.json.sig tests\fixtures\index\format-1.json.sig
 `format-1.json`); refresh it with the new hash.
 
 The test `catalog::format_freeze` asks for every property of `schema/topo.schema.json` and
-`schema/package.schema.json` (except the draft-only `anti_cheat`), so a field added to format 1
+`schema/package.schema.json` (except the draft-only `anti_cheat` and its `dead`), so a field added to format 1
 before the release fails it until the sources hold the field and the bundle is rebuilt.
 After the first release a changed field is a new entry format, not a new bundle (ADR 0034).

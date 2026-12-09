@@ -1,0 +1,1 @@
+"C:\Program Files\Rerun\rerun-launch.exe" --profile 323ad79fbc93ca3e73b0b152a5d44616 %command%

@@ -8,6 +8,28 @@
 use std::fmt::Display;
 use std::path::PathBuf;
 
+/// `true` from the first release (audit A6) on: `RERUN_BLESS_FROZEN=overwrite` is then refused
+/// for every frozen-1 fixture. Set it in the release commit (ADR 0034 section 2); `rerun-proto`
+/// and `rerun-app` carry the same constant in their own `format_freeze` tests.
+pub(crate) const FROZEN_1_RELEASED: bool = false;
+
+/// The production compat-layer token tables for this thread while it lives: the core's tests
+/// use synthetic ones by default, the frozen fixtures hold the real spellings.
+pub(crate) struct Production;
+
+impl Production {
+    pub(crate) fn on() -> Self {
+        crate::policy::registry::layers::knob::production(true);
+        Self
+    }
+}
+
+impl Drop for Production {
+    fn drop(&mut self) {
+        crate::policy::registry::layers::knob::production(false);
+    }
+}
+
 /// The text every frozen-format failure starts with.
 pub(crate) fn changed(what: impl Display) -> String {
     format!(
@@ -51,7 +73,12 @@ pub(crate) fn files_any(format: &str, sub: &str, ext: &str) -> Vec<(String, Vec<
         .filter(|e| e.path().extension().is_some_and(|x| x == ext))
         .map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            let bytes = std::fs::read(e.path()).unwrap_or_default();
+            let bytes = std::fs::read(e.path()).unwrap_or_else(|err| {
+                panic!(
+                    "{}",
+                    changed(format!("{} cannot be read ({err})", e.path().display()))
+                )
+            });
             (name, bytes)
         })
         .collect();
@@ -78,7 +105,15 @@ pub(crate) fn files(format: &str, sub: &str, ext: &str) -> Vec<(String, Vec<u8>)
 fn mode() -> Option<bool> {
     match std::env::var("RERUN_BLESS_FROZEN").ok().as_deref() {
         Some("1") => Some(false),
-        Some("overwrite") => Some(true),
+        Some("overwrite") => {
+            // Never in CI, and never once format 1 is released: a released fixture is not
+            // changed (ADR 0034 section 2).
+            assert!(
+                !FROZEN_1_RELEASED && std::env::var_os("CI").is_none(),
+                "RERUN_BLESS_FROZEN=overwrite is refused: in CI, or after the first release                  (FROZEN_1_RELEASED), a frozen fixture is never replaced; add a new format version"
+            );
+            Some(true)
+        }
         _ => None,
     }
 }

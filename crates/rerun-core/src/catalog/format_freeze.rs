@@ -27,7 +27,7 @@ use sha2::{Digest, Sha256};
 use super::key::test_key;
 use super::store::{self, Imported, StoreError};
 use super::{Catalog, verify};
-use crate::freeze::changed;
+use crate::freeze::{self, changed};
 use crate::policy::root::{AppDir, Create, INDEX_FOLDER};
 use crate::sys::fake::FakeSystem;
 use crate::sys::fs::Fs;
@@ -82,7 +82,12 @@ fn the_frozen_bundle_loads_with_nothing_set_aside_and_is_in_the_workbench_form()
         "{}",
         changed(format!("entries set aside: {:?}", c.aside()))
     );
-    assert_eq!((c.topos().len(), c.packages().len()), (3, 4));
+    assert_eq!(
+        (c.topos().len(), c.packages().len()),
+        (3, 4),
+        "{}",
+        changed("the frozen bundle holds another number of entries")
+    );
     // The bytes are what `rerun-workbench index build` writes: pretty JSON of the typed index.
     let mut again = serde_json::to_vec_pretty(c.index()).unwrap();
     again.push(b'\n');
@@ -110,106 +115,83 @@ fn properties(node: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-fn keys(node: &Value, out: &mut BTreeSet<String>) {
+/// Every string an `enum` or `const` of a schema names.
+fn enum_values(node: &Value, out: &mut BTreeSet<String>) {
     match node {
         Value::Object(m) => {
             for (k, v) in m {
-                out.insert(k.clone());
-                keys(v, out);
+                match (k.as_str(), v) {
+                    ("enum", Value::Array(a)) => {
+                        out.extend(a.iter().filter_map(|x| x.as_str().map(str::to_owned)));
+                    }
+                    ("const", Value::String(s)) => {
+                        out.insert(s.clone());
+                    }
+                    _ => {}
+                }
+                enum_values(v, out);
             }
         }
-        Value::Array(a) => a.iter().for_each(|x| keys(x, out)),
-        Value::String(s) => {
-            out.insert(format!("={s}"));
-        }
+        Value::Array(a) => a.iter().for_each(|x| enum_values(x, out)),
         _ => {}
     }
 }
+
+/// Enum values of the schemas a signed index cannot hold: a draft, the placeholder, the
+/// anti-cheat systems (draft-only until reviewed, ADR 0024) and the reserved words that are
+/// not values of any entry (`unknown` is never a GPU architecture, `unchanged` is the absence
+/// of an option value), and `game`, the default of `ini_set.root`, which the canonical bundle
+/// leaves out (the source file `invented-arena.yaml` names it, the bundle cannot).
+const NOT_IN_A_RELEASE_VALUES: &[&str] = &[
+    "draft",
+    "TODO",
+    "unknown",
+    "unchanged",
+    "game",
+    "easy-anti-cheat",
+    "battleye",
+    "punkbuster",
+    "gameguard",
+    "xigncode",
+    "ea-anticheat",
+];
 
 #[test]
 fn the_frozen_bundle_holds_every_field_and_value_of_entry_format_1() {
     let v: Value = serde_json::from_slice(&bundle().0).unwrap();
     let mut have = BTreeSet::new();
-    keys(&v, &mut have);
+    freeze::words(&v, &mut have);
+    let mut missing = Vec::new();
     for schema in ["schema/topo.schema.json", "schema/package.schema.json"] {
+        let s: Value = serde_json::from_slice(&read(schema)).unwrap();
         let mut want = BTreeSet::new();
-        properties(&serde_json::from_slice(&read(schema)).unwrap(), &mut want);
+        properties(&s, &mut want);
         for p in want
             .iter()
             .filter(|p| !NOT_IN_A_RELEASE.contains(&p.as_str()))
         {
-            assert!(
-                have.contains(p),
-                "{}",
-                changed(format!(
-                    "the frozen bundle has no entry with `{p}` ({schema}); a field added to format 1 \
-                     before the first release means a refreshed bundle (README of tests/fixtures/index/frozen-1)"
-                ))
-            );
+            if !have.contains(p) {
+                missing.push(format!("{schema}: property `{p}`"));
+            }
+        }
+        // Every value of every closed enum and constant, collected from the schema itself.
+        let mut values = BTreeSet::new();
+        enum_values(&s, &mut values);
+        for w in values
+            .iter()
+            .filter(|w| !NOT_IN_A_RELEASE_VALUES.contains(&w.as_str()))
+        {
+            if !have.contains(&format!("={w}")) {
+                missing.push(format!("{schema}: value `{w}`"));
+            }
         }
     }
-    // Values of the closed enums a released entry may use.
-    let mut missing: Vec<&str> = Vec::new();
-    [
-        "=active",
-        "=needs-retest",
-        "=retired",
-        "=official",
-        "=established",
-        "=community",
-        "=d3d9",
-        "=d3d11",
-        "=opengl",
-        "=ddraw",
-        "=x86",
-        "=x64",
-        "=arm64",
-        "=vulkan",
-        "=fix",
-        "=enhancement",
-        "=verified",
-        "=reported",
-        "=unverified",
-        "=auto",
-        "=inproc",
-        "=watch",
-        "=direct",
-        "=hold",
-        "=steam",
-        "=upc",
-        "=gog-galaxy",
-        "=epic",
-        "=out",
-        "=high_performance",
-        "=amd",
-        "=rdna2",
-        "=repo",
-        "=pcgw",
-        "=steam-guide",
-        "=steam-thread",
-        "=official",
-        "=above_normal",
-        "=high",
-        "=performance",
-        "=any",
-        "=largest",
-        "=hard",
-        "=soft",
-        "=thread",
-        "=core",
-        "=vcredist-x86",
-        "=directx-jun2010",
-        "=HIGHDPIAWARE",
-        "=DISABLEDXMAXIMIZEDWINDOWEDMODE",
-        "=enable",
-    ]
-    .iter()
-    .filter(|w| !have.contains(**w))
-    .for_each(|w| missing.push(*w));
     assert!(
         missing.is_empty(),
         "{}",
-        changed(format!("no frozen entry uses {missing:?}"))
+        changed(format!(
+            "the frozen bundle holds no entry with {missing:?}; a field or value added to format 1              before the first release means refreshed sources and a rebuilt bundle (README of              tests/fixtures/index/frozen-1)"
+        ))
     );
 }
 
@@ -307,7 +289,10 @@ fn a_stored_pointer_of_format_1_reads_and_another_is_a_clean_damage() {
         let sys = world(bad.as_bytes());
         assert!(
             matches!(cur(&sys), Err(StoreError::Damaged(_))),
-            "{bad}: an unknown pointer is a clean damage, never read"
+            "{}",
+            changed(format!(
+                "{bad}: an unknown pointer is a clean damage, never read"
+            ))
         );
     }
 }

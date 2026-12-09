@@ -13,12 +13,14 @@ match:
     - { path: "arena.exe", sha1: "400A050B1857AFE10E271F0AA8D90CD454F7F469", sha256: "C378AAB925FF45B3FA53B4878DB5FB93EF74DD41803A4D088760FDF8D80B1A57", api: d3d9 }
     - { path: "arena_dx9.exe", sha1: "A46117A8B71D8C1F6A51A0CC632D0385C0A6C15C", sha256: "456138D60662E23E217ABC3DFD290E2EF840A47B4A2AF6220AEB27ADDB59AA6B", api: d3d9 }
     - { path: "arena_dx11.exe", sha1: "C43928BFE73DD5B88E0824729844C62EC88C628A", sha256: "EC1B967289FADFCFA4FAD0953D8B8403FDE797E98BC2BEA82E03738892F9A807", api: d3d11 }
+    - { path: "arena_dx8.exe", sha256: "2639367950C268B7ECB7CE1D326A92D313271A9A2D85DDC0C0CF14C95CC4F4D1", api: d3d8 }
+    - { path: "arena_dx10.exe", sha256: "6285212A41CD31C4A205322C6551B71796ADA7BD9A1EAC299F831D3B57618F87", api: d3d10 }
     - { path: "bin/arena_gl.exe", sha256: "8E9738277C7889F516CAD81513D726D18F02E9BAC2EB135F220615986AD7F6D8", api: opengl }
 
 launch:
   chain: [steam]
   method: auto
-  fallback: direct
+  fallback: watch
   start: "arena.exe"
   priority: above_normal
 
@@ -72,6 +74,7 @@ options:
         status: reported
         steps:
           - ini_set:
+              root: game
               file: "settings.ini"
               values:
                 - { section: Startup, key: Intro, value: "0" }
@@ -121,6 +124,7 @@ issues:
       gpu.integrated: false
     checks:
       - { runtime: vcredist-x86 }
+      - { runtime: vcredist-x64 }
       - { runtime: directx-jun2010 }
     variants:
       - id: layers
@@ -135,6 +139,16 @@ issues:
                 - { name: Seed, qword: "18446744073709551615" }
                 - { name: Lang, sz: en }
                 - { name: "", sz: default }
+
+  - id: intel-glitch
+    title: "Glitches on integrated Intel graphics"
+    when:
+      gpu.vendor: intel
+    variants:
+      - id: smt-off
+        status: unverified
+        kind: enhancement
+        steps: [{ cpu: { smt: false } }]
 
   - id: hybrid-gpu
     title: "The integrated graphics chip is used on a laptop"

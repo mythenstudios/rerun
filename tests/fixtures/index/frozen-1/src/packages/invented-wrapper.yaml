@@ -13,10 +13,12 @@ version: "1.2.3"
 sha256: "8623E1AA914B156C5EF2ACF476B103319014D2F798EBE7FF1C827E0D291F727C"
 license: "Zlib"
 arch: [x86, x64]
-apis: [d3d9, d3d11]
+apis: [d3d8, d3d9, d3d10, d3d11]
 slots: [d3d9.dll]
 slots_by_api:
+  d3d8:  [d3d8.dll]
   d3d9:  [d3d9.dll]
+  d3d10: [d3d10core.dll]
   d3d11: [d3d11.dll, dxgi.dll]
 requires_gpu: [vulkan]
 files:
@@ -24,4 +26,6 @@ files:
   - { from: "invented-wrapper-1.2.3/x64/d3d9.dll",  to: "d3d9.dll",  sha256: "92778073CBA8366DA0D8677D2B2A4C9208185D3F9A45EE7984301E8242F57A8D", arch: [x64], api: [d3d9] }
   - { from: "invented-wrapper-1.2.3/x64/d3d11.dll", to: "d3d11.dll", sha256: "888C4B7A01A46418D3CD40D10F4D962A79868A37C62AE9C508466AE912B76309", arch: [x64], api: [d3d11] }
   - { from: "invented-wrapper-1.2.3/x64/dxgi.dll",  to: "dxgi.dll",  sha256: "9DD3A8689625E3DE4220C514EDCEC1E897E85BA17E7C4BF8BC8F7AC7C40F0656", arch: [x64], api: [d3d11] }
+  - { from: "invented-wrapper-1.2.3/x64/d3d8.dll",  to: "d3d8.dll",  sha256: "783D52759B716A30A22E1B9C46EE0650D5B0782974DB8EA6C32AEE4787849568", arch: [x64], api: [d3d8] }
+  - { from: "invented-wrapper-1.2.3/x64/d3d10core.dll",  to: "d3d10core.dll",  sha256: "BB7978F46E717D87C376111C8448F0E62ACD373CBB4BB8C25C8A814320BD642E", arch: [x64], api: [d3d10] }
   - { from: "invented-wrapper-1.2.3/wrapper.conf",  to: "wrapper.conf", sha256: "0C326C4F02797B088FC566E64FBFE2162390F52F2FEC1483EC3A413A7F11C910", config: true }

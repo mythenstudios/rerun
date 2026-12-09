@@ -20,6 +20,9 @@ use rerun_core::flow::{Seen, SettingsRead};
 use super::{LangChoice, LibView, Settings, Writable, decode, encode};
 use crate::theme::ThemeChoice;
 
+/// `true` from the first release on (the same constant as `rerun-core`'s `freeze`).
+const FROZEN_1_RELEASED: bool = false;
+
 fn changed(what: &str) -> String {
     format!(
         "format change: {what}. A frozen format-1 fixture no longer reads; add a new format \
@@ -156,7 +159,14 @@ fn newer() -> Vec<(&'static str, &'static str)> {
 fn bless_frozen_settings() {
     let over = match std::env::var("RERUN_BLESS_FROZEN").ok().as_deref() {
         Some("1") => false,
-        Some("overwrite") => true,
+        Some("overwrite") => {
+            // Never in CI, and never once format 1 is released (ADR 0034 section 2).
+            assert!(
+                !FROZEN_1_RELEASED && std::env::var_os("CI").is_none(),
+                "RERUN_BLESS_FROZEN=overwrite is refused: in CI, or after the first release, a                  frozen fixture is never replaced; add a new format version"
+            );
+            true
+        }
         _ => return,
     };
     let put = |name: &str, bytes: &[u8]| {
