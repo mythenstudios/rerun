@@ -747,6 +747,7 @@ fn system_cpus_names_the_blocks_from_the_structure() {
                 family: Some(0x17),
                 virt: Virt::BareMetal,
                 dies: Some(dies),
+                packages: vec![(0..32u8).map(|i| (0u16, i)).collect()],
                 l2: Vec::new(),
             })
             .build()

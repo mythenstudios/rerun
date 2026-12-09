@@ -11,10 +11,13 @@
 //! - **R1** (AMD): a block of level 3 is a CCX ([`BlockName::Ccx`], AMD: the cores sharing one
 //!   L3).
 //! - **R2** (AMD): a CCD level ("CCD d" above its CCXs, [`BlockNaming::die`]) only when Windows
-//!   reports at least two dies holding processors of the topology, every processor of the
-//!   topology lies in exactly one die, every last-level cache lies in one die, the dies follow the
-//!   cache order without coming back, and at least one die holds two or more L3s (user decision
-//!   Q1 a: where each die holds exactly one L3, Windows' "die" cannot be told from a CCX).
+//!   reports at least two dies holding processors of the topology (at most `MAX_LOGICAL_CPUS`
+//!   dies, none of them a whole package: that is a socket), every processor of the topology lies
+//!   in exactly one die, every last-level cache lies in one die, the dies follow the cache order
+//!   without coming back, and at least one die holds two or more L3s (user decision Q1 a: where
+//!   each die holds exactly one L3, Windows' "die" cannot be told from a CCX). Known limit: on
+//!   Zen and Zen+ parts with several dies (Threadripper 1000/2000, EPYC 7001) a die holds two
+//!   CCXs and is shown as "CCD", although AMD uses the word from Zen 2 on.
 //! - **R4** (Intel): the one L3 on `top` in a group is the shared L3 ([`BlockName::SharedL3`]);
 //!   several are neutral L3 groups.
 //! - **R5** (Intel, hybrid): an L2 shared by two or more cores, all below the group's top
@@ -33,7 +36,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rerun_proto::cpu::CpuTopology;
+use rerun_proto::cpu::{CpuTopology, MAX_LOGICAL_CPUS};
 
 use crate::sys::{CpuFacts, CpuVendor, Virt};
 
@@ -228,9 +231,24 @@ pub fn names(topo: &CpuTopology, facts: Option<&CpuFacts>) -> CpuNames {
 /// R2: the dense die of every llc (indexed by `llc`) when the CCD level is shown, else `None`.
 fn ccd_level(topo: &CpuTopology, f: &CpuFacts) -> Option<Vec<u32>> {
     let dies = f.dies.as_ref()?;
+    // More dies than processors is no structure Windows reports.
+    if dies.len() > MAX_LOGICAL_CPUS {
+        return None;
+    }
+    let lps: BTreeSet<Lp> = topo.cpus.iter().map(|c| (c.group, c.index)).collect();
+    // A die that is a whole package is a socket, not a CCD (several sockets).
+    let mine =
+        |set: &[Lp]| -> Vec<Lp> { set.iter().copied().filter(|lp| lps.contains(lp)).collect() };
+    let packages: Vec<Vec<Lp>> = f.packages.iter().map(|p| mine(p)).collect();
+    if dies
+        .iter()
+        .map(|d| mine(d))
+        .any(|d| !d.is_empty() && packages.contains(&d))
+    {
+        return None;
+    }
     // Every processor of the topology in exactly one die (processors outside it are ignored).
     let mut die_of_lp: BTreeMap<Lp, usize> = BTreeMap::new();
-    let lps: BTreeSet<Lp> = topo.cpus.iter().map(|c| (c.group, c.index)).collect();
     for (d, die) in dies.iter().enumerate() {
         for lp in die.iter().filter(|lp| lps.contains(lp)) {
             if die_of_lp.insert(*lp, d).is_some() {

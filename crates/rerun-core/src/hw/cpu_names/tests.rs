@@ -406,6 +406,7 @@ fn amd_built(dies: usize, l3: usize, cores: usize, threads: usize) -> (CpuTopolo
         family: Some(0x17),
         virt: Virt::BareMetal,
         dies: Some(die_lps),
+        packages: vec![t.cpus.iter().map(|c| (c.group, c.index)).collect()],
         l2,
     };
     (t, f)
@@ -466,6 +467,27 @@ fn a_die_with_two_l3s_shows_the_ccd_level() {
         assert!(n.blocks.iter().all(|b| b.die.is_none()), "{what}");
         assert_eq!(n.blocks[3].name, BlockName::Ccx(3), "{what}");
     }
+    // Two sockets whose packages are Windows' dies: no CCD level, CCX stays.
+    let n = names(
+        &t,
+        Some(&CpuFacts {
+            packages: base.clone(),
+            ..f.clone()
+        }),
+    );
+    assert!(n.blocks.iter().all(|b| b.die.is_none()));
+    assert_eq!(n.blocks[2].name, BlockName::Ccx(2));
+    // More dies than processors can exist: no CCD level (the extra ones are empty).
+    let mut many = base.clone();
+    many.resize(rerun_proto::cpu::MAX_LOGICAL_CPUS + 1, Vec::new());
+    let n = names(
+        &t,
+        Some(&CpuFacts {
+            dies: Some(many),
+            ..f.clone()
+        }),
+    );
+    assert!(n.blocks.iter().all(|b| b.die.is_none()));
     // Processors outside the topology (a reserved CPU Set) are ignored.
     let mut extra = base;
     extra[1].push((0, 63));
@@ -679,6 +701,11 @@ fn random(rng: &mut Rng) -> (CpuTopology, CpuFacts) {
             size: 1 << 20,
         });
     }
+    // Mostly one package; sometimes Windows' dies are the packages (several sockets).
+    let packages = match (&dies, rng.below(4)) {
+        (Some(d), 0) => d.clone(),
+        _ => vec![all.clone()],
+    };
     let intel = rng.below(2) == 0;
     let f = CpuFacts {
         vendor: if intel {
@@ -689,6 +716,7 @@ fn random(rng: &mut Rng) -> (CpuTopology, CpuFacts) {
         family: Some(if intel { 6 } else { 0x19 }),
         virt: Virt::BareMetal,
         dies,
+        packages,
         l2,
     };
     (t, f)
@@ -727,6 +755,16 @@ fn random_topologies_keep_the_properties() {
                 return None;
             }
             let dies = f.dies.as_ref()?;
+            let all: BTreeSet<(u16, u8)> = t.cpus.iter().map(|c| (c.group, c.index)).collect();
+            let restricted = |d: &Vec<(u16, u8)>| -> Vec<(u16, u8)> {
+                d.iter().copied().filter(|lp| all.contains(lp)).collect()
+            };
+            if dies.iter().any(|d| {
+                let d = restricted(d);
+                !d.is_empty() && f.packages.iter().any(|p| restricted(p) == d)
+            }) {
+                return None;
+            }
             let mut die_of_llc: Vec<Option<usize>> = vec![None; t.llcs.len()];
             for c in &t.cpus {
                 let holders: Vec<usize> = (0..dies.len())

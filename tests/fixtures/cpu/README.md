@@ -36,6 +36,7 @@ A real machine is stored **raw** as `<cpu>.raw.json` next to its expected parsed
 { "format": 1, "source": "measured|datasheet|synthetic", "note": "where the facts come from",
   "vendor": "amd|intel|other|no_cpuid", "family": 25, "virt": "bare_metal|root|guest",
   "dies": [[{"group": 0, "mask": "000000000000ffff"}], "..."] | null,
+  "packages": [[{"group": 0, "mask": "00000000ffffffff"}], "..."],
   "l2": [{"cpus": [{"group": 0, "mask": "0000000000000003"}], "size": 524288}, "..."] }
 ```
 
@@ -54,7 +55,7 @@ Masks are 16 lower-case hex digits per group. A format-2 dump must give its side
 | `core-ultra-9-285k.json` | 8 P-cores (class 1), then 16 E-cores (class 0), no SMT, one 36 MiB L3 | Built from the datasheet; enumeration order (P first) is an assumption until a dump. | datasheet (dies unknown: null) |
 | `core-ultra-7-155h.json` | 6 P-cores × 2 threads (class 2), 8 E-cores (class 1) on a 24 MiB L3; 2 LP E-cores (class 0) with a 2 MiB L2 as last level | Built from the datasheet; classes and order are assumptions until a dump. | datasheet (dies unknown: null) |
 | `core-ultra-7-258v.json` | Lunar Lake: 4 P-cores (class 1) on a 12 MiB L3; 4 LP E-cores (class 0) with a 4 MiB L2 as last level | Built from the datasheet; classes are an assumption until a dump. | datasheet (dies unknown: null) |
-| `core-ultra-x9-388h.json` | Panther Lake: 4 P-cores (class 1), 8 E-cores (class 0) on an 18 MiB L3; 4 LP E-cores (class 0, the same class as the E-cores) with a 4 MiB L2 as last level | Built from announcements (docs/03 sources); E and LP E in one class on purpose, the case where only the LLC separates them. | datasheet (dies unknown: null) |
+| `core-ultra-x9-388h.json` | Panther Lake: 4 P-cores (class 1), 8 E-cores (class 0) on an 18 MiB L3; 4 LP E-cores (class 0, the same class as the E-cores) with a 4 MiB L2 as last level | Built from announcements (docs/03 sources); E and LP E in one class on purpose, the case where only the LLC separates them. | synthetic (family and P-core L2 assumed; dies unknown: null) |
 | `threadripper-7980x.json` | 8 CCDs × 8 cores × 2 threads, 32 MiB L3 each; two processor groups of 64 (CCD 0–3, CCD 4–7) | Built from the datasheet; the group split is an assumption until a dump. | datasheet (one die per CCD assumed) |
 | `nova-lake-2tile.json` | **Synthetic.** 2 compute tiles of 8 P-cores (class 1) + 16 E-cores (class 0) on a 36 MiB L3 each; 4 LP E-cores (class 0) with a 4 MiB L2 | Unreleased; shape from leaks (docs/03 sources), sizes invented. | synthetic |
 | `zen6-12c.json` | **Synthetic.** 2 CCDs × 12 cores × 2 threads, 48 MiB L3 each | Unreleased; shape from leaks (docs/03 sources). | synthetic |

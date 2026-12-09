@@ -121,17 +121,26 @@ fn virt_tells_the_hyper_v_root_from_a_guest() {
     assert_eq!(s.read().virt(), Virt::BareMetal);
     assert_eq!(*s.asked.borrow(), [0, 1]);
     // The developer machine (CN-0, 2026-12-09): "Microsoft Hv", highest leaf 0x4000_000C,
-    // EBX of 0x4000_0003 = 0x002B_B9FF (CreatePartitions set): the root partition.
+    // EBX of 0x4000_0003 = 0x002B_B9FF (CreatePartitions and CpuManagement set): the root
+    // partition.
     let s = Script::new(b"AuthenticAMD", ZEN3_EAX).hv(b"Microsoft Hv", 0x4000_000c, 0x002b_b9ff);
     let w = s.read();
     assert_eq!(w.virt(), Virt::Root);
     assert_eq!(w.hv_ebx3, Some(0x002b_b9ff));
     assert_eq!(*s.asked.borrow(), [0, 1, 0x4000_0000, 0x4000_0003]);
-    // Hyper-V without CreatePartitions: a guest (Windows Sandbox, a Hyper-V VM).
+    // Hyper-V without CreatePartitions, or without CpuManagement (a nested guest that runs
+    // Hyper-V itself), or neither: a guest (Windows Sandbox, a Hyper-V VM).
+    for ebx3 in [0x002b_b9fe, 0x002b_a9ff, 0x0000_0001, 0x0000_1000, 0] {
+        let w = Script::new(b"AuthenticAMD", ZEN3_EAX)
+            .hv(b"Microsoft Hv", 0x4000_000c, ebx3)
+            .read();
+        assert_eq!(w.virt(), Virt::Guest, "{ebx3:#x}");
+    }
+    // Both bits alone are enough.
     let w = Script::new(b"AuthenticAMD", ZEN3_EAX)
-        .hv(b"Microsoft Hv", 0x4000_000c, 0x002b_b9fe)
+        .hv(b"Microsoft Hv", 0x4000_000c, 0x0000_1001)
         .read();
-    assert_eq!(w.virt(), Virt::Guest);
+    assert_eq!(w.virt(), Virt::Root);
     // Another hypervisor, even with bit 0 of the same leaf set.
     for hv in [
         b"KVMKVMKVM\0\0\0",
@@ -183,6 +192,7 @@ fn record(relation: u32, level: u8, kind: u32, size: u32, mask: u64) -> Vec<u8> 
 fn facts_from_windows_take_the_l2_caches_and_the_dies() {
     let c = parse::RELATION_CACHE;
     let all = [
+        record(parse::RELATION_PROCESSOR_PACKAGE, 0, 0, 0, 0xf),
         record(parse::RELATION_PROCESSOR_CORE, 0, 0, 0, 0x3),
         record(c, 1, parse::CACHE_DATA, 32 << 10, 0x3),
         record(c, 2, parse::CACHE_UNIFIED, 512 << 10, 0x3),
@@ -205,6 +215,7 @@ fn facts_from_windows_take_the_l2_caches_and_the_dies() {
             family: Some(0x19),
             virt: Virt::BareMetal,
             dies: Some(vec![vec![(0, 0), (0, 1)], vec![(0, 2), (0, 3)]]),
+            packages: vec![vec![(0, 0), (0, 1), (0, 2), (0, 3)]],
             l2: vec![
                 CacheUnit {
                     lps: vec![(0, 0), (0, 1)],
@@ -227,7 +238,21 @@ fn facts_from_windows_take_the_l2_caches_and_the_dies() {
         CpuFacts::from_windows(&all, Some(&[]), None).unwrap().dies,
         None
     );
-    // A malformed buffer is an error, never partial facts.
+    // A malformed RelationAll buffer is an error, never partial facts.
     assert!(CpuFacts::from_windows(&all[..all.len() - 1], None, None).is_err());
-    assert!(CpuFacts::from_windows(&all, Some(&dies[..9]), None).is_err());
+    // A malformed die buffer (truncated, Size 0, a buffer of another relation) means no dies,
+    // and everything else stays (the careful fallback: no CCD level, the CCX names remain).
+    let complete = CpuFacts::from_windows(&all, Some(&dies), Some(&w)).unwrap();
+    let mut zero = dies.clone();
+    zero[4..8].fill(0);
+    for broken in [&dies[..9], &dies[..dies.len() - 1], &zero[..], &all[..]] {
+        let f = CpuFacts::from_windows(&all, Some(broken), Some(&w)).unwrap();
+        assert_eq!(
+            f,
+            CpuFacts {
+                dies: None,
+                ..complete.clone()
+            }
+        );
+    }
 }

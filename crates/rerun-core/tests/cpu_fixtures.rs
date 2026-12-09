@@ -196,6 +196,27 @@ fn every_raw_dump_parses_to_its_expected_topology() {
     }
 }
 
+/// Every sidecar `facts/<cpu>.json` belongs to a parsed fixture `<cpu>.json`, and the folder
+/// holds nothing else (an orphan would never be named).
+#[test]
+fn every_sidecar_has_its_fixture() {
+    let mut n = 0;
+    for e in fs::read_dir(dir().join("facts")).unwrap() {
+        let p = e.unwrap().path();
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            p.is_file() && name.ends_with(".json") && !name.ends_with(".raw.json"),
+            "facts/{name}: only sidecars <cpu>.json"
+        );
+        assert!(
+            dir().join(&name).is_file(),
+            "facts/{name} has no fixture {name}"
+        );
+        n += 1;
+    }
+    assert!(n >= 1, "no sidecar");
+}
+
 #[test]
 fn every_parsed_fixture_validates() {
     let mut n = 0;
@@ -263,6 +284,12 @@ fn sidecar(name: &str) -> (CpuFacts, String) {
         dies: v["dies"]
             .as_array()
             .map(|d| d.iter().map(sidecar_lps).collect()),
+        packages: v["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(sidecar_lps)
+            .collect(),
         l2: v["l2"]
             .as_array()
             .unwrap()

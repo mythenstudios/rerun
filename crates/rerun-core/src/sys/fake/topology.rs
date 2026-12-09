@@ -115,6 +115,7 @@ struct Sidecar {
     family: Option<u16>,
     virt: SidecarVirt,
     dies: Option<Vec<Vec<SidecarMask>>>,
+    packages: Vec<Vec<SidecarMask>>,
     l2: Vec<SidecarCache>,
 }
 
@@ -208,6 +209,11 @@ pub fn facts_json(json: &str) -> SysResult<(CpuFacts, &'static str)> {
                 .collect::<SysResult<Vec<_>>>()?,
         ),
     };
+    let packages = s
+        .packages
+        .iter()
+        .map(|m| sidecar_lps(m))
+        .collect::<SysResult<Vec<_>>>()?;
     let l2 =
         s.l2.iter()
             .map(|c| {
@@ -231,6 +237,7 @@ pub fn facts_json(json: &str) -> SysResult<(CpuFacts, &'static str)> {
             SidecarVirt::Guest => Virt::Guest,
         },
         dies,
+        packages,
         l2,
     };
     let source = match s.source {

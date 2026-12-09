@@ -8,6 +8,9 @@
   "dies": [
     [{"group": 0, "mask": "0000000000ffffff"}]
   ],
+  "packages": [
+    [{"group": 0, "mask": "0000000000ffffff"}]
+  ],
   "l2": [
     {"cpus": [{"group": 0, "mask": "0000000000000003"}], "size": 1048576},
     {"cpus": [{"group": 0, "mask": "000000000000000c"}], "size": 1048576},

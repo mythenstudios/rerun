@@ -37,8 +37,13 @@ pub struct CpuFacts {
     /// Whether the processors are a virtual machine's.
     pub virt: Virt,
     /// Windows' dies (`RelationProcessorDie`, asked explicitly), each as its logical processors
-    /// `(group, index)`, sorted; `None` when Windows refuses the relation or reports none.
+    /// `(group, index)`, sorted; `None` when Windows refuses the relation, reports none or
+    /// answers with bytes that do not parse (the map then shows no CCD level, nothing else
+    /// changes).
     pub dies: Option<Vec<Vec<(u16, u8)>>>,
+    /// Windows' packages (sockets, `RelationProcessorPackage` in `RelationAll`), each as its
+    /// logical processors, sorted: a die equal to a package is not a CCD (several sockets).
+    pub packages: Vec<Vec<(u16, u8)>>,
     /// Every unified or data cache of level 2 (from `RelationAll`), in Windows' order.
     pub l2: Vec<CacheUnit>,
 }
@@ -101,8 +106,10 @@ pub struct CpuidWords {
 const HV_VENDOR_LEAF: u32 = 0x4000_0000;
 /// Hyper-V's feature leaf (Hyper-V TLFS: `EBX` holds the partition privilege flags, high half).
 const HV_FEATURES_LEAF: u32 = 0x4000_0003;
-/// `CreatePartitions`, bit 0 of `EBX` of [`HV_FEATURES_LEAF`]: only the root partition holds it.
-const HV_CREATE_PARTITIONS: u32 = 1;
+/// `CreatePartitions` (bit 0) and `CpuManagement` (bit 12) of `EBX` of [`HV_FEATURES_LEAF`]: the
+/// root partition holds both (the bits Linux' `mshyperv` checks for the root partition); a guest
+/// that runs Hyper-V itself may hold `CreatePartitions` alone.
+const HV_ROOT_PRIVILEGES: u32 = 1 | 1 << 12;
 
 /// `words` as the 12 bytes of a vendor string.
 fn vendor_bytes(words: [u32; 3]) -> [u8; 12] {
@@ -165,7 +172,7 @@ impl CpuidWords {
     }
 
     /// Bare metal without the hypervisor bit; the Hyper-V root partition with vendor
-    /// "Microsoft Hv" and `CreatePartitions`; a guest otherwise.
+    /// "Microsoft Hv", `CreatePartitions` and `CpuManagement`; a guest otherwise.
     pub fn virt(&self) -> Virt {
         if !self.hypervisor {
             return Virt::BareMetal;
@@ -173,7 +180,11 @@ impl CpuidWords {
         let hyper_v = self
             .hv_vendor
             .is_some_and(|v| &vendor_bytes(v) == b"Microsoft Hv");
-        if hyper_v && self.hv_ebx3.is_some_and(|b| b & HV_CREATE_PARTITIONS != 0) {
+        if hyper_v
+            && self
+                .hv_ebx3
+                .is_some_and(|b| b & HV_ROOT_PRIVILEGES == HV_ROOT_PRIVILEGES)
+        {
             Virt::Root
         } else {
             Virt::Guest
@@ -183,18 +194,25 @@ impl CpuidWords {
 
 impl CpuFacts {
     /// The facts from the bytes of `GetLogicalProcessorInformationEx(RelationAll)` (`all`, for
-    /// the L2 caches), of `RelationProcessorDie` (`dies`, `None` when Windows refused it) and the
-    /// `CPUID` words (`None` without `CPUID`). Pure; the buffers go through the bounded
-    /// [`parse::units`]. An empty die list counts as none.
+    /// the L2 caches and the packages), of `RelationProcessorDie` (`dies`, `None` when the call
+    /// failed) and the `CPUID` words (`None` without `CPUID`). Pure; the buffers go through the
+    /// bounded [`parse::units`]. A die buffer that does not parse or lists no die counts as none:
+    /// the careful fallback (no CCD level), never an error of all the facts.
     ///
     /// # Errors
-    /// [`TopologyError`]: a malformed buffer.
+    /// [`TopologyError`]: a malformed `all` buffer.
     pub fn from_windows(
         all: &[u8],
         dies: Option<&[u8]>,
         words: Option<&CpuidWords>,
     ) -> Result<Self, TopologyError> {
-        let l2 = parse::units(all)?
+        let units = parse::units(all)?;
+        let packages = units
+            .iter()
+            .filter(|u| u.kind == UnitKind::Package)
+            .map(|u| u.lps.clone())
+            .collect();
+        let l2 = units
             .into_iter()
             .filter(|u| u.kind == UnitKind::Cache && u.level == 2)
             .map(|u| CacheUnit {
@@ -202,23 +220,23 @@ impl CpuFacts {
                 size: u.size,
             })
             .collect();
-        let dies = match dies {
-            None => None,
-            Some(buf) => {
-                let d: Vec<Vec<(u16, u8)>> = parse::units(buf)?
+        let dies = dies
+            .and_then(|buf| parse::units(buf).ok())
+            .map(|units| -> Vec<Vec<(u16, u8)>> {
+                units
                     .into_iter()
                     .filter(|u| u.kind == UnitKind::Die)
                     .map(|u| u.lps)
-                    .collect();
-                (!d.is_empty()).then_some(d)
-            }
-        };
+                    .collect()
+            })
+            .filter(|d| !d.is_empty());
         Ok(match words {
             Some(w) => Self {
                 vendor: w.vendor(),
                 family: w.family(),
                 virt: w.virt(),
                 dies,
+                packages,
                 l2,
             },
             None => Self {
@@ -226,6 +244,7 @@ impl CpuFacts {
                 family: None,
                 virt: Virt::BareMetal,
                 dies,
+                packages,
                 l2,
             },
         })

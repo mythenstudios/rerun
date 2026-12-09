@@ -6,6 +6,9 @@
   "family": 6,
   "virt": "bare_metal",
   "dies": null,
+  "packages": [
+    [{"group": 0, "mask": "00000000003fffff"}]
+  ],
   "l2": [
     {"cpus": [{"group": 0, "mask": "0000000000000003"}], "size": 2097152},
     {"cpus": [{"group": 0, "mask": "000000000000000c"}], "size": 2097152},

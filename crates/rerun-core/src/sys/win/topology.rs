@@ -10,10 +10,6 @@ use crate::sys::{CpuFacts, SysError, SysErrorKind, SysResult, Topology};
 
 /// winerror.h `ERROR_INSUFFICIENT_BUFFER`.
 const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
-/// winerror.h `ERROR_INVALID_PARAMETER`: a build that does not know the relation.
-const ERROR_INVALID_PARAMETER: u32 = 87;
-/// winerror.h `ERROR_NOT_SUPPORTED`.
-const ERROR_NOT_SUPPORTED: u32 = 50;
 
 /// Reads the topology from `GetSystemCpuSetInformation` and
 /// `GetLogicalProcessorInformationEx` on every call (CPU Set IDs are runtime values; nothing is
@@ -44,32 +40,21 @@ impl Topology for WinTopology {
         Ok(cpu::brand())
     }
 
-    /// `RelationAll` (the L2 caches), `RelationProcessorDie` asked explicitly (`None` when this
-    /// build refuses it) and the allowlisted `CPUID` words; read on every call, nothing cached.
+    /// `RelationAll` (the L2 caches, the packages), `RelationProcessorDie` asked explicitly and
+    /// the allowlisted `CPUID` words; read on every call, nothing cached. Any failure of the die
+    /// call (an older build refuses the relation) means no dies, never an error: the map then
+    /// shows no CCD level, its other names stay.
     fn facts(&self) -> SysResult<CpuFacts> {
         let all = cpu::processor_information(RelationAll)
             .map_err(|e| call_error("GetLogicalProcessorInformationEx", e))?;
-        let dies = match cpu::processor_information(RelationProcessorDie) {
-            Ok(b) => Some(b),
-            Err(e) if refused(e) => None,
-            Err(e) => {
-                return Err(call_error(
-                    "GetLogicalProcessorInformationEx(RelationProcessorDie)",
-                    e,
-                ));
-            }
-        };
-        CpuFacts::from_windows(&all, dies.as_deref(), cpu::cpuid_words().as_ref())
-            .map_err(|e| SysError::new(SysErrorKind::Other, format!("cpu structure: {e}")))
+        let dies = cpu::processor_information(RelationProcessorDie).ok();
+        CpuFacts::from_windows(&all, dies.as_deref(), cpu::cpuid_words().as_ref()).map_err(|e| {
+            SysError::new(
+                SysErrorKind::Other,
+                format!("cpu structure (RelationAll): {e}"),
+            )
+        })
     }
-}
-
-/// Windows does not know the relation (an older build): no dies, not an error.
-fn refused(e: CallError) -> bool {
-    matches!(
-        e,
-        CallError::Win32(ERROR_INVALID_PARAMETER | ERROR_NOT_SUPPORTED)
-    )
 }
 
 /// A failed call as a [`SysError`] with the Win32 code.
@@ -109,17 +94,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn only_an_unknown_relation_means_no_dies() {
-        assert!(refused(CallError::Win32(ERROR_INVALID_PARAMETER)));
-        assert!(refused(CallError::Win32(ERROR_NOT_SUPPORTED)));
-        assert!(!refused(CallError::Win32(5)));
-        assert!(!refused(CallError::Unstable));
-        assert!(!refused(CallError::TooLarge(MAX_BUFFER + 1)));
-    }
-
-    /// Read-only on the real machine: the facts read, the same twice, and every die holds only
-    /// processors of the topology, which every processor of the topology is in exactly one of.
+    /// Read-only on the real machine: the facts read, the same twice, and every processor of the
+    /// topology is in exactly one die and one package (a die may hold processors the topology
+    /// leaves out: CPU Sets with `RealTime` or `Allocated`).
     #[test]
     fn the_real_facts_fit_the_real_topology() {
         let t = WinTopology::new();
@@ -127,8 +104,14 @@ mod tests {
         let f = t.facts().unwrap();
         assert_eq!(t.facts().unwrap(), f);
         let lps: Vec<(u16, u8)> = topo.cpus.iter().map(|c| (c.group, c.index)).collect();
+        for lp in &lps {
+            assert_eq!(
+                f.packages.iter().filter(|p| p.contains(lp)).count(),
+                1,
+                "{lp:?}"
+            );
+        }
         if let Some(dies) = &f.dies {
-            assert!(dies.iter().flatten().all(|lp| lps.contains(lp)), "{dies:?}");
             for lp in &lps {
                 assert_eq!(dies.iter().filter(|d| d.contains(lp)).count(), 1, "{lp:?}");
             }
