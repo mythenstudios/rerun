@@ -36,10 +36,11 @@ use std::collections::BTreeSet;
 
 use rerun_core::escape::{self, Shown};
 use rerun_core::flow::{
-    AdvancedStart, AdvancedView, Bitness, CandidatesView, CpuMapView, SteamStart, cpu_layout,
-    cpu_map, pick_from_rule, pick_view,
+    AdvancedStart, AdvancedView, Bitness, BlockName, CandidatesView, CpuMapView, SteamStart,
+    cpu_layout, cpu_map, pick_from_rule, pick_view,
 };
 use rerun_core::hw::CpuTopology;
+use rerun_core::hw::cpu_names::{self, CpuNames};
 use rerun_core::journal::TxnId;
 use rerun_core::path::RelPath;
 use rerun_core::plan::{Manual, ManualError, ManualExe, ManualLaunch, ManualMethod};
@@ -48,6 +49,7 @@ use rerun_core::prim::{
     CpuPickSpec, CpuRuleSpec, ExcludeFirstSpec, LayoutText, MachineView, MachineWhy, ModeSpec,
     PreferL3Spec, PreferSpec, PrioritySpec, allowed,
 };
+use rerun_core::sys::CpuFacts;
 
 use super::pickmap::{self, MapCtx, MapRender, PickAction, Sel};
 use super::write::TextLine;
@@ -71,6 +73,9 @@ pub struct AdvancedVm {
     /// sets it on the page, never the page's builder): the map, its readout and the pick's
     /// checks are made from it. `None` until it has come.
     pub topology: Option<Result<CpuTopology, String>>,
+    /// The structure facts that came with them (`None`: not read yet or unreadable, so the
+    /// blocks have neutral names; display only, ADR 0010 amendment P5-CPUNAMES).
+    pub facts: Option<CpuFacts>,
 }
 
 impl Default for AdvancedVm {
@@ -80,6 +85,7 @@ impl Default for AdvancedVm {
             own: None,
             lang: Lang::En,
             topology: None,
+            facts: None,
         }
     }
 }
@@ -115,6 +121,7 @@ impl AdvancedVm {
             own: Some(cv.clone()),
             lang,
             topology: None,
+            facts: None,
         }
     }
 
@@ -122,7 +129,7 @@ impl AdvancedVm {
     /// processors are known, or when they are unreadable or invalid).
     fn map_in(&self, v: &AdvancedView) -> Option<CpuMapView> {
         match &self.topology {
-            Some(Ok(t)) => cpu_map(t, None, v.bitness).ok(),
+            Some(Ok(t)) => cpu_map(t, self.facts.as_ref(), v.bitness).ok(),
             _ => None,
         }
     }
@@ -1489,7 +1496,11 @@ impl AdvancedVm {
                 note: None,
             }),
             (Ok(_), None) => Some(word(Msg::AdvReadPickNone)),
-            (Ok(_), Some(spec)) => Some(readout(&pick_view(topo, &spec, v.bitness), self.lang)),
+            (Ok(_), Some(spec)) => Some(readout(
+                &pick_view(topo, &spec, v.bitness),
+                self.lang,
+                names_of(topo, self.facts.as_ref()).as_ref(),
+            )),
         }
     }
 }
@@ -1601,18 +1612,29 @@ fn ranges(cores: &[u32]) -> String {
     out.join(", ")
 }
 
-/// The core's selection as a sentence (module docs).
-pub fn readout(v: &MachineView, lang: Lang) -> ReadoutVm {
+/// The names of the blocks of `topology` from `facts` (the core's pure `hw::cpu_names`); `None`
+/// when the processors could not be read. Without facts every name is neutral.
+pub fn names_of(
+    topology: &Result<CpuTopology, String>,
+    facts: Option<&CpuFacts>,
+) -> Option<CpuNames> {
+    topology.as_ref().ok().map(|t| cpu_names::names(t, facts))
+}
+
+/// The core's selection as a sentence (module docs); `names` says what the block of the
+/// selection's cache is called (without it the neutral "L3 group n").
+pub fn readout(v: &MachineView, lang: Lang, names: Option<&CpuNames>) -> ReadoutVm {
     match &v.selection {
         Ok(s) => {
             let mut parts = Vec::new();
             if let Some((n, level, bytes)) = s.llc {
+                let named = names.and_then(|x| x.blocks.get(usize::try_from(n).ok()?));
                 parts.push(tx(
                     lang,
                     Msg::AdvReadCache {
-                        n,
-                        level: u32::from(level),
-                        mb: bytes >> 20,
+                        name: named.map_or(BlockName::CacheGroup { level, n }, |b| b.name),
+                        die: named.and_then(|b| b.die),
+                        size: bytes,
                     },
                 ));
             }

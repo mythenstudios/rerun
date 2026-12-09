@@ -340,13 +340,28 @@ export struct MapCoreData {
     threads: [MapThreadData],
 }
 
+// One cell of a block's grid: a single core, or the frame of an E-core module around several.
+export struct MapItemData {
+    row: int,
+    col: int,
+    span: int,
+    // The frame's title; empty for a single core.
+    title: string,
+    label: string,
+    cores: [MapCoreData],
+}
+
 export struct MapBlockData {
     group-title: string,
+    // The CCD heading, on the first block of its die.
+    die-title: string,
     title: string,
+    // How a screen reader says the block.
+    label: string,
     tag: string,
     only: MapActionData,
     only-value: int,
-    cores: [MapCoreData],
+    items: [MapItemData],
 }
 
 export struct MapData {
@@ -354,6 +369,8 @@ export struct MapData {
     intro: string,
     name: string,
     legend: string,
+    // What CCX and CCD mean, or why the names are neutral (empty: no note).
+    names-note: string,
     notes: string,
     actions-label: string,
     all: MapActionData,

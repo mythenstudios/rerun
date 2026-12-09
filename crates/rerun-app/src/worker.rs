@@ -81,6 +81,7 @@ use rerun_core::journal::TxnId;
 use rerun_core::plan::{Choice, Manual, Pick};
 use rerun_core::policy::open::{OpenUrl, OwnLink};
 use rerun_core::prim::CpuRuleSpec;
+use rerun_core::sys::CpuFacts;
 use rerun_core::sys::{Http, NoShell, PromptOwner, PromptOwnerSlot, Shell, System};
 use rerun_core::topo;
 
@@ -136,8 +137,9 @@ pub enum Job {
         /// The bitness of the program it is for.
         bitness: Bitness,
     },
-    /// The processor topology the readout is worded from (reads it once per session, nothing
-    /// else): the window asks once, when the first game page arrives.
+    /// The processor topology the readout is worded from, with the structure facts that name
+    /// the map's blocks (reads both once per session, nothing else): the window asks once, when
+    /// the first game page arrives.
     Topology,
     /// The window rendered the preview with this plan hash: only now may it be applied
     /// (`flow::shown`, ADR 0027 rule 5).
@@ -353,10 +355,11 @@ pub enum Event {
         /// The preview.
         vm: Box<PreviewVm>,
     },
-    /// The processor topology ([`Job::Topology`]): the window words the Advanced section's
-    /// readout from it at once, with the core's pure `flow::rule_view`, instead of queueing a
-    /// [`Job::Readout`] behind a running plan.
-    Topology(Box<Result<CpuTopology, String>>),
+    /// The processor topology ([`Job::Topology`]) and the structure facts read with it (`None`:
+    /// unreadable, the blocks keep neutral names): the window words the Advanced section's
+    /// readout from them at once, with the core's pure `flow::rule_view` and `hw::cpu_names`,
+    /// instead of queueing a [`Job::Readout`] behind a running plan. Display only.
+    Topology(Box<Result<CpuTopology, String>>, Option<Box<CpuFacts>>),
     /// What a rule selects on this PC, in words ([`Job::Readout`]).
     Readout {
         /// The rule it answers for.
@@ -638,6 +641,9 @@ pub struct Session {
     /// The processor topology for the Advanced section's readout: read once, kept until a
     /// rescan (memory only).
     topology: Option<Result<CpuTopology, String>>,
+    /// The structure facts that name the map's blocks (ADR 0010 amendment P5-CPUNAMES), read
+    /// once with the topology (`Some(None)`: unreadable); never a per-click job.
+    facts: Option<Option<CpuFacts>>,
 }
 
 /// The shell a session opens links and Rerun's folder with.
@@ -716,6 +722,7 @@ impl Session {
         self.games.clear();
         self.system = None;
         self.topology = None;
+        self.facts = None;
         self.pages.clear();
     }
 }
@@ -733,6 +740,15 @@ fn topology<'s>(g: &Guarded<'_>, session: &'s mut Session) -> &'s Result<CpuTopo
     session
         .topology
         .get_or_insert_with(|| flow::cpu_topology(g))
+}
+
+/// The structure facts of the session, read once with the topology (and again after a rescan);
+/// `None` when they cannot be read, which gives neutral names.
+fn facts<'s>(g: &Guarded<'_>, session: &'s mut Session) -> Option<&'s CpuFacts> {
+    session
+        .facts
+        .get_or_insert_with(|| flow::cpu_facts(g).ok())
+        .as_ref()
 }
 
 /// The window's jobs in the order it sent them, with the ones already taken off the channel to
@@ -916,12 +932,18 @@ fn run_job(
         }
         Job::Readout { rule, bitness } => {
             let view = flow::rule_view(topology(&g, session), rule, *bitness);
+            let facts = facts(&g, session).cloned();
+            let names = vm::names_of(topology(&g, session), facts.as_ref());
             emit(Event::Readout {
                 rule: *rule,
-                vm: Box::new(vm::readout(&view, lang)),
+                vm: Box::new(vm::readout(&view, lang, names.as_ref())),
             });
         }
-        Job::Topology => emit(Event::Topology(Box::new(topology(&g, session).clone()))),
+        Job::Topology => {
+            let topo = topology(&g, session).clone();
+            let facts = facts(&g, session).cloned().map(Box::new);
+            emit(Event::Topology(Box::new(topo), facts));
+        }
         Job::PreviewShown { hash } => {
             // The window handed the preview over to be drawn: only now is the plan the
             // user's to apply (rule 5, `flow::shown`).

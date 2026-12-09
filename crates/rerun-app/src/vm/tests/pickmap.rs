@@ -14,7 +14,7 @@
 //! - PM6 the accessible names, the arrow keys' model and the readout of a pick.
 
 use rerun_core::exec::LiveManual;
-use rerun_core::flow::{AdvancedStart, AdvancedView, Bitness, Layout, cpu_layout};
+use rerun_core::flow::{AdvancedStart, AdvancedView, Bitness, BlockName, Layout, cpu_layout};
 use rerun_core::hw::CpuTopology;
 use rerun_core::journal::TxnId;
 use rerun_core::path::RelPath;
@@ -31,6 +31,11 @@ const R7950X3D: &str = include_str!("../../../../../tests/fixtures/cpu/ryzen9-79
 const I9: &str = include_str!("../../../../../tests/fixtures/cpu/i9-14900k.json");
 const U155H: &str = include_str!("../../../../../tests/fixtures/cpu/core-ultra-7-155h.json");
 const TR7980X: &str = include_str!("../../../../../tests/fixtures/cpu/threadripper-7980x.json");
+const R5950X_FACTS: &str =
+    include_str!("../../../../../tests/fixtures/cpu/facts/ryzen9-5950x.json");
+const I9_FACTS: &str = include_str!("../../../../../tests/fixtures/cpu/facts/i9-14900k.json");
+const U155H_FACTS: &str =
+    include_str!("../../../../../tests/fixtures/cpu/facts/core-ultra-7-155h.json");
 
 fn txn(seq: u32) -> TxnId {
     format!("{seq:08}-0123456789abcdef").parse().unwrap()
@@ -77,6 +82,17 @@ fn on(json: &str, bitness: Bitness, lang: Lang) -> AdvancedVm {
         own: None,
         lang,
         topology: Some(Ok(t)),
+        facts: None,
+    }
+}
+
+/// The section on the PC of `json` whose structure facts are `facts` (a sidecar of the CPU
+/// fixtures): the blocks have the names the core gives them.
+fn named(json: &str, facts: &str, bitness: Bitness, lang: Lang) -> AdvancedVm {
+    let (f, _) = rerun_core::sys::fake::facts_json(facts).unwrap();
+    AdvancedVm {
+        facts: Some(f),
+        ..on(json, bitness, lang)
     }
 }
 
@@ -242,12 +258,13 @@ fn pm2_the_quick_picks_on_a_5950x() {
             tx(
                 lang,
                 Msg::MapBlock {
-                    n: 1,
-                    level: 3,
+                    name: BlockName::CacheGroup { level: 3, n: 1 },
                     size: 32 << 20
                 }
             )
         );
+        // Without the facts of this PC the names are neutral, and the map says nothing more.
+        assert!(m.names_note.is_none() && m.blocks.iter().all(|b| b.die_title.is_none()));
         assert_eq!(picked(&m), Vec::<u32>::new());
         // One thread per core with nothing picked: the first thread of each of the 16 cores.
         press(&mut f, &a, &fixes, &[Field::PickOnePerCore]);
@@ -373,10 +390,17 @@ fn pm2b_a_7950x3d_marks_the_largest_cache() {
             .collect();
         assert_eq!(picked(&map(&a, &f)), want);
         assert_eq!(want.len(), 16);
+        let llc = u32::try_from(only % 4096).unwrap();
         assert_eq!(
             b.only.name,
-            format!("{}: {}", tx(lang, Msg::MapOnlyBlock), b.title)
+            tx(
+                lang,
+                Msg::MapOnlyBlockName {
+                    name: BlockName::CacheGroup { level: 3, n: llc }
+                }
+            )
         );
+        assert_eq!(b.only.label, tx(lang, Msg::MapOnlyBlock));
     }
 }
 
@@ -525,10 +549,9 @@ fn pm2e_two_processor_groups_128_threads_and_a_32_bit_program() {
         assert_eq!(picked(&m), [5]);
         let (g0, g1): (Vec<_>, Vec<_>) =
             flat(&m).into_iter().enumerate().partition(|(i, _)| *i < 64);
-        assert!(
-            g0.iter()
-                .all(|(_, t)| !t.enabled && t.locked && t.desc == tx(lang, Msg::MapLockGroup))
-        );
+        assert!(g0.iter().all(|(_, t)| !t.enabled
+            && t.locked
+            && t.desc.ends_with(&tx(lang, Msg::MapLockGroup))));
         assert!(g1.iter().all(|(_, t)| t.enabled));
         assert!(m.notes.contains(&tx(lang, Msg::MapLockGroup)));
         let before = f.clone();
@@ -556,7 +579,7 @@ fn pm2e_two_processor_groups_128_threads_and_a_32_bit_program() {
             assert_eq!(t.locked, idx >= 32, "{}", t.name);
             assert_eq!(t.enabled, idx < 32);
             if idx >= 32 {
-                assert_eq!(t.desc, tx(lang, Msg::AdvReadCap));
+                assert!(t.desc.ends_with(&tx(lang, Msg::AdvReadCap)), "{}", t.desc);
             }
         }
         assert!(m.notes.contains(&tx(lang, Msg::AdvReadCap)));
@@ -880,7 +903,8 @@ fn pm6_names_the_arrow_keys_and_the_readout() {
                     &plan_pick(&a, &f).unwrap(),
                     Bitness::X64
                 ),
-                lang
+                lang,
+                None
             )
             .line
         );
@@ -892,5 +916,383 @@ fn pm6_names_the_arrow_keys_and_the_readout() {
         // The plan only reads it: no job is needed for a click (the readout is the form's own).
         assert!(a.readout_local(&f, &fixes).is_some());
         assert_eq!(f.clone().cpu(), None);
+    }
+}
+
+// ---------- CN-2: the names of the blocks (ADR 0010 amendment P5-CPUNAMES) ----------
+
+fn mb(name: BlockName, size: u64) -> Msg {
+    Msg::MapBlock { name, size }
+}
+
+/// The map of `a` as the form shows it with the pick mode chosen.
+fn map_of(a: &AdvancedVm) -> MapRender {
+    let f = pick_mode(a, &Form::prefilled(a));
+    map(a, &f)
+}
+
+#[test]
+fn pm7a_a_5950x_shows_two_ccx_and_no_ccd() {
+    for lang in Lang::ALL {
+        let a = named(R5950X, R5950X_FACTS, Bitness::X64, lang);
+        let m = map_of(&a);
+        let sizes = 32 << 20;
+        for (i, b) in m.blocks.iter().enumerate() {
+            let name = BlockName::Ccx(u32::try_from(i).unwrap());
+            assert_eq!(b.title, tx(lang, mb(name, sizes)));
+            assert_eq!(b.title, format!("CCX {i} \u{b7} L3 32 MB"));
+            // Windows' dies are the L3s: no CCD level (user decision Q1 a).
+            assert!(b.die_title.is_none() && b.tag.is_none());
+            assert_eq!(b.label, tx(lang, Msg::MapBlockSpoken { name, size: sizes }));
+            assert_eq!(b.only.name, tx(lang, Msg::MapOnlyBlockName { name }));
+            assert_eq!(b.only.label, tx(lang, Msg::MapOnlyBlock));
+            // A cell per core, eight to a row; no frame.
+            assert_eq!(b.items.len(), 8);
+            assert!(b.items.iter().enumerate().all(|(c, it)| {
+                (it.row, it.col, it.span, it.cores) == (0, c, 1, 1)
+                    && it.title.is_empty()
+                    && it.label.is_empty()
+            }));
+            // The block is named in the description of its threads (and the group's label).
+            assert!(
+                b.cores
+                    .iter()
+                    .flat_map(|c| &c.threads)
+                    .all(|t| t.desc == b.label)
+            );
+        }
+        assert_eq!(
+            m.names_note,
+            Some(tx(lang, Msg::MapNamesAmd { ccd: false }))
+        );
+        // "CCX n" in the readout of a pick, too.
+        let fixes = FixSel::default();
+        let mut f = pick_mode(&a, &Form::prefilled(&a));
+        press(&mut f, &a, &fixes, &[Field::PickBlock { group: 0, llc: 1 }]);
+        let r = a.readout_local(&f, &fixes).unwrap();
+        assert!(r.line.contains("CCX 1 (L3, 32 MB)"), "{}", r.line);
+        assert!(!r.line.to_lowercase().contains("cache group"), "{}", r.line);
+    }
+}
+
+#[test]
+fn pm7b_an_intel_pc_shows_the_shared_l3_with_its_e_core_modules_in_frames() {
+    for lang in Lang::ALL {
+        let a = named(I9, I9_FACTS, Bitness::X64, lang);
+        let m = map_of(&a);
+        assert_eq!(m.blocks.len(), 1);
+        let b = &m.blocks[0];
+        let l3 = topo(I9).llcs[0].size;
+        assert_eq!(b.title, tx(lang, mb(BlockName::SharedL3, l3)));
+        assert!(m.names_note.is_none(), "no note on Intel");
+        assert!(b.die_title.is_none());
+        // 8 P-cores as single cells, then 4 modules of 4 E-cores: 2 frames to a row.
+        assert_eq!(b.cores.len(), 24);
+        assert_eq!(b.items.len(), 12);
+        assert!(
+            b.items[..8]
+                .iter()
+                .enumerate()
+                .all(|(c, it)| (it.row, it.col, it.span) == (0, c, 1))
+        );
+        let frames: Vec<(usize, usize, usize, usize)> = b.items[8..]
+            .iter()
+            .map(|it| (it.row, it.col, it.span, it.cores))
+            .collect();
+        assert_eq!(
+            frames,
+            [(1, 0, 4, 4), (1, 4, 4, 4), (2, 0, 4, 4), (2, 4, 4, 4)]
+        );
+        for (n, it) in b.items[8..].iter().enumerate() {
+            let n = u32::try_from(n).unwrap();
+            assert_eq!(it.title, tx(lang, Msg::MapModule { n, l2: 4 << 20 }));
+            assert_eq!(it.label, tx(lang, Msg::MapModuleSpoken { n, l2: 4 << 20 }));
+        }
+        assert_eq!(b.items[8].title, {
+            if lang == Lang::En {
+                "E-core module 0 \u{b7} L2 4 MB"
+            } else {
+                "E-Kern-Modul 0 \u{b7} L2 4 MB"
+            }
+        });
+        // A thread of a module says its block and its module; one of a P-core only the block.
+        let e = &b.cores[8].threads[0];
+        assert_eq!(e.desc, format!("{}, {}", b.label, b.items[8].label));
+        assert_eq!(b.cores[0].threads[0].desc, b.label);
+        // The arrow keys follow the frames: down from the first E-core of the first row of
+        // frames leads to the first of the next, up to the P-core above it; the second frame's
+        // first core is above the fourth frame's.
+        let pos = |ci: usize| b.cores[ci].threads[0].pos;
+        let nav = |ci: usize| b.cores[ci].threads[0].nav;
+        assert_eq!(nav(8)[3], pos(16), "down: the module row below");
+        assert_eq!(nav(12)[3], pos(20));
+        assert_eq!(nav(16)[2], pos(8), "up: the module row above");
+        assert_eq!(
+            nav(8)[2],
+            pos(0),
+            "up from the first frame: the P-core above"
+        );
+        assert_eq!(nav(12)[2], pos(4));
+        // Left and right still walk the reading order.
+        assert_eq!(nav(11)[1], pos(12));
+        assert_eq!(nav(12)[0], pos(11));
+        // The pick still works on the cores in frames: only P-cores, one thread per core.
+        let fixes = FixSel::default();
+        let mut f = pick_mode(&a, &Form::prefilled(&a));
+        press(&mut f, &a, &fixes, &[Field::PickPerformance]);
+        assert_eq!(picked(&map(&a, &f)), (0..16).collect::<Vec<u32>>());
+        let r = a.readout_local(&f, &fixes).unwrap();
+        assert!(
+            r.line.contains(if lang == Lang::En {
+                "the shared L3 (36 MB)"
+            } else {
+                "der gemeinsame L3 (36 MB)"
+            }),
+            "{}",
+            r.line
+        );
+    }
+}
+
+#[test]
+fn pm7c_a_155h_has_power_saving_cores_without_l3() {
+    for lang in Lang::ALL {
+        let a = named(U155H, U155H_FACTS, Bitness::X64, lang);
+        let m = map_of(&a);
+        assert_eq!(m.blocks.len(), 2);
+        let t = topo(U155H);
+        let (l3, l2) = (t.llcs[0].size, t.llcs[1].size);
+        assert_eq!(m.blocks[0].title, tx(lang, mb(BlockName::SharedL3, l3)));
+        let low = &m.blocks[1];
+        let name = BlockName::PowerSaving { level: 2 };
+        assert_eq!(low.title, tx(lang, mb(name, l2)));
+        assert_eq!(
+            low.title,
+            if lang == Lang::En {
+                "Power-saving cores \u{b7} L2 2 MB, no L3"
+            } else {
+                "Stromsparkerne \u{b7} L2 2 MB, ohne L3"
+            }
+        );
+        // The name says it: no second tag. Their cores are still LP.
+        assert!(low.tag.is_none());
+        assert!(low.cores.iter().all(|c| c.kind == "LP"));
+        assert_eq!(low.only.name, tx(lang, Msg::MapOnlyBlockName { name }));
+        // Modules in the first block; the power-saving cores have none.
+        assert_eq!(
+            m.blocks[0]
+                .items
+                .iter()
+                .filter(|i| !i.title.is_empty())
+                .count(),
+            2
+        );
+        assert!(low.items.iter().all(|i| i.title.is_empty()));
+        // Picking them says it in the readout, with the name.
+        let fixes = FixSel::default();
+        let mut f = pick_mode(&a, &Form::prefilled(&a));
+        press(&mut f, &a, &fixes, &[Field::PickBlock { group: 0, llc: 1 }]);
+        let r = a.readout_local(&f, &fixes).unwrap();
+        assert!(
+            r.line.contains(if lang == Lang::En {
+                "the power-saving cores (L2, 2 MB, no L3)"
+            } else {
+                "die Stromsparkerne (L2, 2 MB, ohne L3)"
+            }),
+            "{}",
+            r.line
+        );
+    }
+}
+
+/// A Zen 2 PC with two CCDs of two CCXs (4 cores with 2 threads each): Windows' dies hold two L3s
+/// each, so the map shows the CCD level.
+fn zen2_two_ccd() -> (String, rerun_core::sys::CpuFacts) {
+    use rerun_core::sys::{CacheUnit, CpuFacts, CpuVendor, Virt};
+    let mut cpus = Vec::new();
+    let mut dies: Vec<Vec<(u16, u8)>> = vec![Vec::new(); 2];
+    let mut l2 = Vec::new();
+    let (mut index, mut core) = (0u8, 0u32);
+    for llc in 0..4u32 {
+        for _ in 0..4 {
+            let mut lps = Vec::new();
+            for _ in 0..2 {
+                cpus.push(serde_json::json!({
+                    "cpu_set_id": 0x100 + u32::from(index),
+                    "group": 0,
+                    "index": index,
+                    "core": core,
+                    "llc": llc,
+                    "efficiency_class": 0,
+                }));
+                dies[usize::try_from(llc / 2).unwrap()].push((0, index));
+                lps.push((0u16, index));
+                index += 1;
+            }
+            l2.push(CacheUnit {
+                lps,
+                size: 512 << 10,
+            });
+            core += 1;
+        }
+    }
+    let all: Vec<(u16, u8)> = dies.iter().flatten().copied().collect();
+    let json = serde_json::json!({
+        "cpus": cpus,
+        "llcs": (0..4).map(|_| serde_json::json!({"level": 3, "size": 16u64 << 20})).collect::<Vec<_>>(),
+    });
+    let facts = CpuFacts {
+        vendor: CpuVendor::Amd,
+        family: Some(0x17),
+        virt: Virt::BareMetal,
+        dies: Some(dies),
+        packages: vec![all],
+        l2,
+    };
+    (json.to_string(), facts)
+}
+
+#[test]
+fn pm7d_a_ccd_heading_goes_above_its_ccx_where_the_structure_has_it() {
+    for lang in Lang::ALL {
+        let (json, facts) = zen2_two_ccd();
+        let a = AdvancedVm {
+            facts: Some(facts),
+            ..on(&json, Bitness::X64, lang)
+        };
+        let m = map_of(&a);
+        assert_eq!(m.blocks.len(), 4);
+        // The heading stands on the first block of each die only.
+        let heads: Vec<Option<&str>> = m.blocks.iter().map(|b| b.die_title.as_deref()).collect();
+        let die = |n| tx(lang, Msg::MapDie { n });
+        assert_eq!(
+            heads,
+            [Some(die(0).as_str()), None, Some(die(1).as_str()), None]
+        );
+        for (i, b) in m.blocks.iter().enumerate() {
+            let name = BlockName::Ccx(u32::try_from(i).unwrap());
+            assert_eq!(b.title, tx(lang, mb(name, 16 << 20)));
+            // The screen reader hears the CCD with the block.
+            let want = format!(
+                "{}, {}",
+                die(u32::try_from(i / 2).unwrap()),
+                tx(
+                    lang,
+                    Msg::MapBlockSpoken {
+                        name,
+                        size: 16 << 20
+                    }
+                )
+            );
+            assert_eq!(b.label, want);
+            assert!(
+                b.cores
+                    .iter()
+                    .flat_map(|c| &c.threads)
+                    .all(|t| t.desc == want)
+            );
+        }
+        assert_eq!(m.names_note, Some(tx(lang, Msg::MapNamesAmd { ccd: true })));
+        // The readout of a block names its CCD.
+        let fixes = FixSel::default();
+        let mut f = pick_mode(&a, &Form::prefilled(&a));
+        press(&mut f, &a, &fixes, &[Field::PickBlock { group: 0, llc: 2 }]);
+        let r = a.readout_local(&f, &fixes).unwrap();
+        assert!(r.line.contains("CCX 2 in CCD 1 (L3, 16 MB)"), "{}", r.line);
+    }
+}
+
+#[test]
+fn pm7e_a_guest_or_unreadable_facts_give_neutral_names_and_say_why() {
+    use rerun_core::sys::Virt;
+    for lang in Lang::ALL {
+        // A virtual machine: neutral names and the note.
+        let (mut f, _) = rerun_core::sys::fake::facts_json(R5950X_FACTS).unwrap();
+        f.virt = Virt::Guest;
+        let a = AdvancedVm {
+            facts: Some(f),
+            ..on(R5950X, Bitness::X64, lang)
+        };
+        let m = map_of(&a);
+        let n = BlockName::CacheGroup { level: 3, n: 0 };
+        assert_eq!(m.blocks[0].title, tx(lang, mb(n, 32 << 20)));
+        assert_eq!(
+            m.blocks[0].title,
+            if lang == Lang::En {
+                "L3 group 0 \u{b7} 32 MB"
+            } else {
+                "L3-Gruppe 0 \u{b7} 32 MB"
+            }
+        );
+        assert_eq!(m.names_note, Some(tx(lang, Msg::MapNamesVirtual)));
+        // Facts that could not be read: the same names, no note (nothing is claimed).
+        let a = on(R5950X, Bitness::X64, lang);
+        let m = map_of(&a);
+        assert_eq!(m.blocks[0].title, tx(lang, mb(n, 32 << 20)));
+        assert!(m.names_note.is_none());
+        // Neutral is no loss: the quick pick of a block and the pick itself work as before.
+        let fixes = FixSel::default();
+        let mut f = pick_mode(&a, &Form::prefilled(&a));
+        press(&mut f, &a, &fixes, &[Field::PickBlock { group: 0, llc: 0 }]);
+        assert_eq!(picked(&map(&a, &f)).len(), 16);
+        assert!(
+            a.readout_local(&f, &fixes)
+                .unwrap()
+                .line
+                .contains(if lang == Lang::En {
+                    "L3 group 0 (32 MB)"
+                } else {
+                    "L3-Gruppe 0 (32 MB)"
+                })
+        );
+    }
+}
+
+#[test]
+fn pm7f_the_names_change_nothing_but_the_words() {
+    // The same PC with and without the facts: the same processors, positions and locks, and the
+    // same pick (names are display only, ADR 0010 amendment P5-CPUNAMES). The arrow keys differ
+    // only where the facts frame E-core modules (rows of frames, not of single cores).
+    let key = |t: &&ThreadRender| {
+        (
+            t.pos,
+            t.label.clone(),
+            t.name.clone(),
+            t.enabled,
+            t.locked,
+            t.value,
+        )
+    };
+    for lang in Lang::ALL {
+        for (json, facts) in [(R5950X, R5950X_FACTS), (I9, I9_FACTS), (U155H, U155H_FACTS)] {
+            let neutral = on(json, Bitness::X64, lang);
+            let named = named(json, facts, Bitness::X64, lang);
+            let (a, b) = (map_of(&neutral), map_of(&named));
+            let ka: Vec<_> = flat(&a).iter().map(key).collect();
+            let kb: Vec<_> = flat(&b).iter().map(key).collect();
+            assert_eq!(ka, kb);
+            let framed = b
+                .blocks
+                .iter()
+                .any(|x| x.items.iter().any(|i| !i.title.is_empty()));
+            if !framed {
+                let na: Vec<_> = flat(&a).iter().map(|t| t.nav).collect();
+                let nb: Vec<_> = flat(&b).iter().map(|t| t.nav).collect();
+                assert_eq!(na, nb);
+            }
+            assert_eq!(
+                (a.tab_stop, a.first, a.last, a.blocks.len()),
+                (b.tab_stop, b.first, b.last, b.blocks.len())
+            );
+            // The same quick pick picks the same processors.
+            let fixes = FixSel::default();
+            let (mut fa, mut fb) = (
+                pick_mode(&neutral, &Form::prefilled(&neutral)),
+                pick_mode(&named, &Form::prefilled(&named)),
+            );
+            press(&mut fa, &neutral, &fixes, &[Field::PickOnePerCore]);
+            press(&mut fb, &named, &fixes, &[Field::PickOnePerCore]);
+            assert_eq!(plan_pick(&neutral, &fa), plan_pick(&named, &fb));
+        }
     }
 }

@@ -740,6 +740,7 @@ fn base(app_id: u32, title: Shown<'static>, hero: HeroVm, lang: Lang) -> GameVm 
             own: None,
             lang,
             topology: None,
+            facts: None,
         }),
         applied: Vec::new(),
         aside: Vec::new(),
@@ -1054,6 +1055,7 @@ fn matched(
         own: None,
         lang,
         topology: None,
+        facts: None,
     });
     g.topo = Some(topo.id.to_string());
     g

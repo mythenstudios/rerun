@@ -5,6 +5,7 @@
 use std::str::FromStr;
 
 use rerun_core::exec::launch_result::{AppliedCpu, Ended, Mode, Priority, SkipReason, Start};
+use rerun_core::flow::BlockName;
 use rerun_core::journal::TxnId;
 
 use super::{KindWord, Lang, Msg, Sym, t};
@@ -1060,9 +1061,29 @@ fn every() -> Vec<Msg> {
         AdvReadTitle,
         AdvReadSel { threads: 8, of: 32 },
         AdvReadCache {
-            n: 0,
-            level: 3,
-            mb: 32,
+            name: BlockName::Ccx(0),
+            die: None,
+            size: 32 << 20,
+        },
+        AdvReadCache {
+            name: BlockName::Ccx(2),
+            die: Some(1),
+            size: 16 << 20,
+        },
+        AdvReadCache {
+            name: BlockName::SharedL3,
+            die: None,
+            size: 36 << 20,
+        },
+        AdvReadCache {
+            name: BlockName::CacheGroup { level: 3, n: 0 },
+            die: None,
+            size: 32 << 20,
+        },
+        AdvReadCache {
+            name: BlockName::PowerSaving { level: 2 },
+            die: None,
+            size: 4 << 20,
         },
         AdvReadCores { one: false },
         AdvReadSmt { on: false },
@@ -1114,10 +1135,51 @@ fn every() -> Vec<Msg> {
         MapIntro,
         MapGroup { n: 1 },
         MapBlock {
-            n: 1,
-            level: 3,
+            name: BlockName::Ccx(1),
             size: 32 << 20,
         },
+        MapBlock {
+            name: BlockName::SharedL3,
+            size: 36 << 20,
+        },
+        MapBlock {
+            name: BlockName::CacheGroup { level: 3, n: 1 },
+            size: 32 << 20,
+        },
+        MapBlock {
+            name: BlockName::CacheGroup { level: 2, n: 0 },
+            size: 6 << 20,
+        },
+        MapBlock {
+            name: BlockName::PowerSaving { level: 2 },
+            size: 4 << 20,
+        },
+        MapBlockSpoken {
+            name: BlockName::Ccx(0),
+            size: 32 << 20,
+        },
+        MapBlockSpoken {
+            name: BlockName::PowerSaving { level: 2 },
+            size: 4 << 20,
+        },
+        MapDie { n: 1 },
+        MapModule { n: 0, l2: 4 << 20 },
+        MapModuleSpoken { n: 0, l2: 4 << 20 },
+        MapOnlyBlockName {
+            name: BlockName::Ccx(0),
+        },
+        MapOnlyBlockName {
+            name: BlockName::SharedL3,
+        },
+        MapOnlyBlockName {
+            name: BlockName::CacheGroup { level: 3, n: 1 },
+        },
+        MapOnlyBlockName {
+            name: BlockName::PowerSaving { level: 2 },
+        },
+        MapNamesAmd { ccd: false },
+        MapNamesAmd { ccd: true },
+        MapNamesVirtual,
         MapLargest,
         MapLowPower,
         MapCore { n: 3 },
@@ -1173,7 +1235,7 @@ fn every() -> Vec<Msg> {
 }
 
 /// The number of messages: one more than the highest [`ordinal`].
-const COUNT: usize = 838;
+const COUNT: usize = 845;
 
 /// A message's position in the enum. The `match` is exhaustive: a new variant does not compile
 /// without an ordinal here, and [`every_ordinal_is_listed`] fails until [`every`] lists it.
@@ -2019,6 +2081,13 @@ fn ordinal(m: Msg) -> usize {
         AdvReadPickNone => 835,
         AdvReadPickLow { .. } => 836,
         AdvErrPickAll => 837,
+        MapDie { .. } => 838,
+        MapModule { .. } => 839,
+        MapBlockSpoken { .. } => 840,
+        MapModuleSpoken { .. } => 841,
+        MapOnlyBlockName { .. } => 842,
+        MapNamesAmd { .. } => 843,
+        MapNamesVirtual => 844,
     }
 }
 
@@ -2054,7 +2123,7 @@ fn every_ordinal_is_listed() {
     let missing: Vec<usize> = (0..COUNT).filter(|i| !seen[*i]).collect();
     assert!(missing.is_empty(), "ordinals not in every(): {missing:?}");
     // COUNT is right: the last variant has the highest ordinal.
-    assert_eq!(ordinal(Msg::AdvErrPickAll), COUNT - 1);
+    assert_eq!(ordinal(Msg::MapNamesVirtual), COUNT - 1);
 }
 
 #[test]
@@ -2192,6 +2261,10 @@ fn every_status_glyph_is_one_character() {
 /// units and codes (the variant name, without parameters).
 const SAME_IN_GERMAN: &[&str] = &[
     "MapKindShort",
+    "MapDie",
+    "MapBlock",
+    "MapBlockSpoken",
+    "AdvReadCache",
     "AppName",
     "ByMythen",
     "NavSystem",
@@ -2252,6 +2325,130 @@ fn german_terms_are_consistent() {
         let s = t(Lang::De, m);
         for b in banned {
             assert!(!s.contains(b), "{m:?}: {s}");
+        }
+    }
+}
+
+/// The names of the map's blocks (ADR 0010 amendment P5-CPUNAMES, glossary of docs/07-ui.md):
+/// each name in both languages, as the title, as a screen reader says it and in the readout.
+#[test]
+fn the_blocks_are_called_by_their_names_in_both_languages() {
+    let mb = |name, size| Msg::MapBlock { name, size };
+    let sp = |name, size| Msg::MapBlockSpoken { name, size };
+    let rd = |name, die| Msg::AdvReadCache {
+        name,
+        die,
+        size: 36 << 20,
+    };
+    let ccx = BlockName::Ccx(0);
+    let shared = BlockName::SharedL3;
+    let group = BlockName::CacheGroup { level: 3, n: 1 };
+    let l2 = BlockName::CacheGroup { level: 2, n: 0 };
+    let low = BlockName::PowerSaving { level: 2 };
+    let want = [
+        (
+            mb(ccx, 32 << 20),
+            "CCX 0 \u{b7} L3 32 MB",
+            "CCX 0 \u{b7} L3 32 MB",
+        ),
+        (
+            mb(shared, 36 << 20),
+            "Shared L3 \u{b7} 36 MB",
+            "Gemeinsamer L3 \u{b7} 36 MB",
+        ),
+        (
+            mb(group, 32 << 20),
+            "L3 group 1 \u{b7} 32 MB",
+            "L3-Gruppe 1 \u{b7} 32 MB",
+        ),
+        (
+            mb(l2, 6 << 20),
+            "L2 group 0 \u{b7} 6 MB",
+            "L2-Gruppe 0 \u{b7} 6 MB",
+        ),
+        (
+            mb(low, 4 << 20),
+            "Power-saving cores \u{b7} L2 4 MB, no L3",
+            "Stromsparkerne \u{b7} L2 4 MB, ohne L3",
+        ),
+        (sp(ccx, 32 << 20), "CCX 0, L3 32 MB", "CCX 0, L3 32 MB"),
+        (
+            sp(low, 4 << 20),
+            "Power-saving cores, L2 4 MB, no L3",
+            "Stromsparkerne, L2 4 MB, ohne L3",
+        ),
+        (
+            Msg::MapModule { n: 0, l2: 4 << 20 },
+            "E-core module 0 \u{b7} L2 4 MB",
+            "E-Kern-Modul 0 \u{b7} L2 4 MB",
+        ),
+        (
+            Msg::MapModuleSpoken { n: 1, l2: 4 << 20 },
+            "E-core module 1, L2 4 MB",
+            "E-Kern-Modul 1, L2 4 MB",
+        ),
+        (Msg::MapDie { n: 1 }, "CCD 1", "CCD 1"),
+        (rd(ccx, None), "CCX 0 (L3, 36 MB)", "CCX 0 (L3, 36 MB)"),
+        (
+            rd(BlockName::Ccx(2), Some(1)),
+            "CCX 2 in CCD 1 (L3, 36 MB)",
+            "CCX 2 in CCD 1 (L3, 36 MB)",
+        ),
+        (
+            rd(shared, None),
+            "the shared L3 (36 MB)",
+            "der gemeinsame L3 (36 MB)",
+        ),
+        (rd(group, None), "L3 group 1 (36 MB)", "L3-Gruppe 1 (36 MB)"),
+        (
+            rd(low, None),
+            "the power-saving cores (L2, 36 MB, no L3)",
+            "die Stromsparkerne (L2, 36 MB, ohne L3)",
+        ),
+        (
+            Msg::MapOnlyBlockName { name: ccx },
+            "Only the processors of CCX 0",
+            "Nur die Prozessoren von CCX 0",
+        ),
+        (
+            Msg::MapOnlyBlockName { name: shared },
+            "Only the processors of the shared L3",
+            "Nur die Prozessoren des gemeinsamen L3",
+        ),
+        (
+            Msg::MapOnlyBlockName { name: group },
+            "Only the processors of L3 group 1",
+            "Nur die Prozessoren der L3-Gruppe 1",
+        ),
+        (
+            Msg::MapOnlyBlockName { name: low },
+            "Only the power-saving cores",
+            "Nur die Stromsparkerne",
+        ),
+        (Msg::MapOnlyBlock, "Only these", "Nur diese"),
+    ];
+    for (m, en, de) in want {
+        assert_eq!(t(Lang::En, m), en, "{m:?}");
+        assert_eq!(t(Lang::De, m), de, "{m:?}");
+    }
+    // The legend under the map says what CCX and CCD mean, CCD only where it is shown.
+    assert!(!t(Lang::En, Msg::MapNamesAmd { ccd: false }).contains("CCD"));
+    assert!(t(Lang::En, Msg::MapNamesAmd { ccd: true }).contains("CCD: the chiplet"));
+    assert!(t(Lang::De, Msg::MapNamesAmd { ccd: true }).contains("CCD: das Chiplet"));
+    // No block message in German still says "cache group" (the glossary: "Cache-Gruppe" stays
+    // the general word of the rule field and the counts).
+    for m in every() {
+        let name = format!("{m:?}");
+        if name.starts_with("MapBlock")
+            || name.starts_with("MapOnlyBlock")
+            || name.starts_with("AdvReadCache")
+            || name.starts_with("MapModule")
+        {
+            assert!(!t(Lang::De, m).contains("Cache-Gruppe"), "{m:?}");
+            assert!(
+                !t(Lang::En, m).to_lowercase().contains("cache group"),
+                "{m:?}"
+            );
         }
     }
 }

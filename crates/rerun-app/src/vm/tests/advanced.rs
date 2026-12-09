@@ -27,11 +27,25 @@ use rerun_core::prim::{CpuRuleSpec, ExcludeFirstSpec, ModeSpec, PrioritySpec};
 use rerun_core::topo::LaunchProblem;
 
 use crate::text::{Lang, Msg, t};
-use crate::vm::{AdvancedVm, Field, FixSel, Form, LockWhy, Locks, Problem, manual_lines, readout};
+use crate::vm::{
+    AdvancedVm, Field, FixSel, Form, LockWhy, Locks, Problem, manual_lines, names_of, readout,
+};
 
 const R5950X: &str = include_str!("../../../../../tests/fixtures/cpu/ryzen9-5950x.json");
 const TR7980X: &str = include_str!("../../../../../tests/fixtures/cpu/threadripper-7980x.json");
 const I9: &str = include_str!("../../../../../tests/fixtures/cpu/i9-14900k.json");
+const R5950X_FACTS: &str =
+    include_str!("../../../../../tests/fixtures/cpu/facts/ryzen9-5950x.json");
+const I9_FACTS: &str = include_str!("../../../../../tests/fixtures/cpu/facts/i9-14900k.json");
+
+/// The names of the blocks of a fixture PC from its facts sidecar (display only).
+fn names(
+    topo: &Result<CpuTopology, String>,
+    facts: &str,
+) -> Option<rerun_core::hw::cpu_names::CpuNames> {
+    let (f, _) = rerun_core::sys::fake::facts_json(facts).unwrap();
+    names_of(topo, Some(&f))
+}
 
 fn txn(seq: u32) -> TxnId {
     format!("{seq:08}-0123456789abcdef").parse().unwrap()
@@ -80,6 +94,7 @@ fn vm(v: AdvancedView, lang: Lang) -> AdvancedVm {
         own: None,
         lang,
         topology: None,
+        facts: None,
     }
 }
 
@@ -121,14 +136,54 @@ fn va1_the_readout_in_words() {
     };
     for lang in Lang::ALL {
         let en = lang == Lang::En;
-        let r = readout(&rule_view(&topo(R5950X), &rule5950, Bitness::X64), lang);
+        let r = readout(
+            &rule_view(&topo(R5950X), &rule5950, Bitness::X64),
+            lang,
+            None,
+        );
         assert_eq!(
             r.line,
             if en {
-                "8 of 32 logical processors: cache group 0 (L3, 32 MB), cores 0\u{2013}7, without SMT"
+                "8 of 32 logical processors: L3 group 0 (32 MB), cores 0\u{2013}7, without SMT"
             } else {
-                "8 von 32 logischen Prozessoren: Cache-Gruppe 0 (L3, 32 MB), Kerne 0\u{2013}7, ohne SMT"
+                "8 von 32 logischen Prozessoren: L3-Gruppe 0 (32 MB), Kerne 0\u{2013}7, ohne SMT"
             }
+        );
+        // With the facts of this PC (CN-2): the block has the name the core gave it.
+        let t = topo(R5950X);
+        let r = readout(
+            &rule_view(&t, &rule5950, Bitness::X64),
+            lang,
+            names(&t, R5950X_FACTS).as_ref(),
+        );
+        assert_eq!(
+            r.line,
+            if en {
+                "8 of 32 logical processors: CCX 0 (L3, 32 MB), cores 0\u{2013}7, without SMT"
+            } else {
+                "8 von 32 logischen Prozessoren: CCX 0 (L3, 32 MB), Kerne 0\u{2013}7, ohne SMT"
+            }
+        );
+        // An Intel PC: the one L3 is the shared one.
+        let t = topo(I9);
+        let all_p = CpuRuleSpec {
+            single_l3: Some(true),
+            prefer: Some(rerun_core::prim::PreferSpec::Performance),
+            ..CpuRuleSpec::default()
+        };
+        let r = readout(
+            &rule_view(&t, &all_p, Bitness::X64),
+            lang,
+            names(&t, I9_FACTS).as_ref(),
+        );
+        assert!(
+            r.line.contains(if en {
+                "the shared L3 (36 MB)"
+            } else {
+                "der gemeinsame L3 (36 MB)"
+            }),
+            "{}",
+            r.line
         );
         assert!(r.note.is_none() && r.detail.is_none());
         // Both threads of the cores of one cache group, and a single core.
@@ -136,7 +191,7 @@ fn va1_the_readout_in_words() {
             single_l3: Some(true),
             ..CpuRuleSpec::default()
         };
-        let r = readout(&rule_view(&topo(R5950X), &group, Bitness::X64), lang);
+        let r = readout(&rule_view(&topo(R5950X), &group, Bitness::X64), lang, None);
         assert!(
             r.line.ends_with(if en { "with SMT" } else { "mit SMT" }),
             "{}",
@@ -147,7 +202,7 @@ fn va1_the_readout_in_words() {
             max_threads: Some(1),
             ..CpuRuleSpec::default()
         };
-        let r = readout(&rule_view(&topo(R5950X), &one, Bitness::X64), lang);
+        let r = readout(&rule_view(&topo(R5950X), &one, Bitness::X64), lang, None);
         assert!(
             r.line.contains(if en { "core 0" } else { "Kern 0" }),
             "{}",
@@ -164,7 +219,7 @@ fn va1_the_readout_in_words() {
             smt: Some(true),
             ..CpuRuleSpec::default()
         };
-        let r = readout(&rule_view(&topo(TR7980X), &any, Bitness::X86), lang);
+        let r = readout(&rule_view(&topo(TR7980X), &any, Bitness::X86), lang, None);
         assert!(
             r.line.contains(if en {
                 "processor group"
@@ -180,7 +235,7 @@ fn va1_the_readout_in_words() {
             prefer: Some(rerun_core::prim::PreferSpec::Performance),
             ..CpuRuleSpec::default()
         };
-        let r = readout(&rule_view(&topo(I9), &perf, Bitness::X64), lang);
+        let r = readout(&rule_view(&topo(I9), &perf, Bitness::X64), lang, None);
         assert!(
             r.line.contains(if en {
                 "logical processors"
@@ -198,6 +253,7 @@ fn va1_the_readout_in_words() {
                 Bitness::X64,
             ),
             lang,
+            None,
         );
         assert_eq!(r.line, tx(lang, Msg::AdvReadTopology));
         assert!(!r.detail.unwrap().as_str().contains('\u{1b}'));
@@ -205,6 +261,7 @@ fn va1_the_readout_in_words() {
         let r = readout(
             &rule_view(&topo(R5950X), &CpuRuleSpec::default(), Bitness::X64),
             lang,
+            None,
         );
         assert!(!r.line.is_empty());
     }

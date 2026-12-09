@@ -9,13 +9,13 @@
 
 use super::generated::{
     AdvChoiceData, AdvGroupData, AdvSwitchData, AdvancedData, MapActionData, MapBlockData,
-    MapCoreData, MapData, MapThreadData,
+    MapCoreData, MapData, MapItemData, MapThreadData,
 };
 use super::write::parts;
 use super::*;
 use crate::vm::{
-    ActionRender, AdvancedRender, CoreRender, Field, GroupRender, MapRender, ReadoutVm,
-    SwitchRender, ThreadRender,
+    ActionRender, AdvancedRender, BlockRender, CoreRender, Field, GroupRender, MapRender,
+    ReadoutVm, SwitchRender, ThreadRender,
 };
 use rerun_core::prim::CpuRuleSpec;
 
@@ -108,6 +108,30 @@ fn cores(old: &ModelRc<MapCoreData>, r: &[CoreRender]) -> ModelRc<MapCoreData> {
     sync_rows(old, new)
 }
 
+/// The cells of a block's grid: the block's cores, in reading order, handed to the cell that
+/// holds them (the models of `old` are kept, so a click changes one row in place).
+fn items(old: &ModelRc<MapItemData>, b: &BlockRender) -> ModelRc<MapItemData> {
+    let mut from = 0usize;
+    let new = b
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, it)| {
+            let mine = &b.cores[from..from + it.cores];
+            from += it.cores;
+            MapItemData {
+                row: i32::try_from(it.row).unwrap_or(0),
+                col: i32::try_from(it.col).unwrap_or(0),
+                span: i32::try_from(it.span).unwrap_or(1),
+                title: s(&it.title),
+                label: s(&it.label),
+                cores: cores(&old.row_data(i).map(|o| o.cores).unwrap_or_default(), mine),
+            }
+        })
+        .collect();
+    sync_rows(old, new)
+}
+
 /// The map as the window shows it: the models of `old` are kept at every level, so the processor
 /// the user is on keeps the keyboard focus while the map redraws.
 fn map(old: &MapData, r: &MapRender) -> MapData {
@@ -117,13 +141,15 @@ fn map(old: &MapData, r: &MapRender) -> MapData {
         .enumerate()
         .map(|(i, b)| MapBlockData {
             group_title: b.group_title.as_deref().map(s).unwrap_or_default(),
+            die_title: b.die_title.as_deref().map(s).unwrap_or_default(),
             title: s(&b.title),
+            label: s(&b.label),
             tag: b.tag.as_deref().map(s).unwrap_or_default(),
             only: action(&b.only),
             only_value: b.only_value,
-            cores: cores(
-                &old.blocks.row_data(i).map(|o| o.cores).unwrap_or_default(),
-                &b.cores,
+            items: items(
+                &old.blocks.row_data(i).map(|o| o.items).unwrap_or_default(),
+                b,
             ),
         })
         .collect();
@@ -132,6 +158,7 @@ fn map(old: &MapData, r: &MapRender) -> MapData {
         intro: s(&r.intro),
         name: r.name.as_deref().map(s).unwrap_or_default(),
         legend: r.legend.as_deref().map(s).unwrap_or_default(),
+        names_note: r.names_note.as_deref().map(s).unwrap_or_default(),
         notes: s(r.notes.join(" ")),
         actions_label: s(&r.actions_label),
         all: action(&r.all),
@@ -273,7 +300,8 @@ pub(super) fn refresh(ui: &AppWindow, st: &mut State) {
                 // Worded already.
             } else if let Some(topo) = &st.topology {
                 let view = rerun_core::flow::rule_view(topo, &rule, bitness);
-                st.readout = Some((rule, crate::vm::readout(&view, st.lang)));
+                let names = crate::vm::names_of(topo, st.facts.as_ref());
+                st.readout = Some((rule, crate::vm::readout(&view, st.lang, names.as_ref())));
                 st.readout_asked = None;
             } else if st.readout_asked != Some(rule) {
                 st.readout_asked = Some(rule);

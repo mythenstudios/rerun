@@ -1,5 +1,7 @@
-// The map of the processors (ADR 0033, docs/07-ui.md "Advanced", slice K-3): one block per cache
-// group, the cores as tiles with their threads as toggles, in a grid of eight cores per row.
+// The map of the processors (ADR 0033, docs/07-ui.md "Advanced", slice K-3): one block per last-
+// level cache with the name the core gave it (a CCX, the shared L3, the power-saving cores, a CCD
+// heading above its blocks where the core shows that level), the cores as tiles with their threads
+// as toggles, in a grid of eight cores per row; the cores of an E-core module sit in a frame.
 // Only pictures of the view model (`vm::pickmap`): which processor is picked, locked, where the
 // arrow keys lead and every accessible name are its. The kinds of core are told apart by their
 // label (P, E, LP) and a picked processor by a filled tile, never by colour alone; the edge is
@@ -12,7 +14,7 @@
 
 import { Button, Muted } from "base.slint";
 import { Theme, Modal, Reveal } from "base.slint";
-import { MapData, MapBlockData, MapCoreData, MapThreadData, MapActionData } from "base.slint";
+import { MapData, MapBlockData, MapItemData, MapCoreData, MapThreadData, MapActionData } from "base.slint";
 
 // One logical processor: a toggle that is also a stop of the roving focus.
 component ThreadToggle inherits FocusScope {
@@ -213,6 +215,81 @@ component CoreTile inherits Rectangle {
     }
 }
 
+// An E-core module: a frame with its title around its cores.
+component ModuleFrame inherits Rectangle {
+    in property <MapItemData> item;
+    in property <int> tab-stop;
+    in property <int> first;
+    in property <int> last;
+    in-out property <int> active: -1;
+    in-out property <bool> keys;
+    callback toggled(int);
+    border-width: max(Theme.hair, Theme.edge);
+    border-color: Theme.line-strong;
+    border-radius: Theme.radius-s;
+    accessible-role: groupbox;
+    accessible-label: root.item.label;
+    VerticalLayout {
+        padding: Theme.s1;
+        spacing: Theme.s1;
+        Text {
+            text: root.item.title;
+            color: Theme.muted;
+            font-size: Theme.fs-xs;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.s1;
+            for c in root.item.cores: CoreTile {
+                c: c;
+                tab-stop: root.tab-stop;
+                first: root.first;
+                last: root.last;
+                active <=> root.active;
+                keys <=> root.keys;
+                toggled(v) => {
+                    root.toggled(v);
+                }
+            }
+        }
+    }
+}
+
+// One cell of a block's grid: a single core, or an E-core module's frame.
+component MapItem inherits VerticalLayout {
+    in property <MapItemData> item;
+    in property <int> tab-stop;
+    in property <int> first;
+    in property <int> last;
+    in-out property <int> active: -1;
+    in-out property <bool> keys;
+    callback toggled(int);
+    if root.item.title == "": CoreTile {
+        c: root.item.cores[0];
+        tab-stop: root.tab-stop;
+        first: root.first;
+        last: root.last;
+        active <=> root.active;
+        keys <=> root.keys;
+        toggled(v) => {
+            root.toggled(v);
+        }
+    }
+    if root.item.title != "": ModuleFrame {
+        item: root.item;
+        tab-stop: root.tab-stop;
+        first: root.first;
+        last: root.last;
+        active <=> root.active;
+        keys <=> root.keys;
+        toggled(v) => {
+            root.toggled(v);
+        }
+    }
+}
+
 // What a quick pick says: a button, named.
 component QuickPick inherits Button {
     in property <MapActionData> a;
@@ -309,7 +386,7 @@ export component CpuMap inherits VerticalLayout {
     for b in root.m.blocks: VerticalLayout {
         spacing: Theme.s2;
         accessible-role: groupbox;
-        accessible-label: b.title;
+        accessible-label: b.label;
         if b.group-title != "": Text {
             text: b.group-title;
             color: Theme.strong;
@@ -317,6 +394,14 @@ export component CpuMap inherits VerticalLayout {
             font-weight: 600;
             accessible-role: AccessibleRole.text;
             accessible-label: b.group-title;
+        }
+        if b.die-title != "": Text {
+            text: b.die-title;
+            color: Theme.strong;
+            font-size: Theme.fs-m;
+            font-weight: 600;
+            accessible-role: AccessibleRole.text;
+            accessible-label: b.die-title;
         }
         HorizontalLayout {
             spacing: Theme.s2;
@@ -360,10 +445,11 @@ export component CpuMap inherits VerticalLayout {
 
         GridLayout {
             spacing: Theme.s1;
-            for core[ci] in b.cores: CoreTile {
-                col: Math.mod(ci, 8);
-                row: Math.floor(ci / 8);
-                c: core;
+            for it in b.items: MapItem {
+                col: it.col;
+                row: it.row;
+                colspan: it.span;
+                item: it;
                 tab-stop: root.m.tab-stop;
                 first: root.m.first;
                 last: root.m.last;
@@ -382,6 +468,14 @@ export component CpuMap inherits VerticalLayout {
         wrap: word-wrap;
         accessible-role: AccessibleRole.text;
         accessible-label: root.m.legend;
+    }
+    if root.m.names-note != "": Text {
+        text: root.m.names-note;
+        color: Theme.muted;
+        font-size: Theme.fs-s;
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-label: root.m.names-note;
     }
     if root.m.notes != "": Text {
         text: root.m.notes;

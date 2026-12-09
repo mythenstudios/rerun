@@ -10,12 +10,22 @@
 //!
 //! The keyboard model is computed here too: every logical processor has a flat position in
 //! reading order (cache group, core, thread) and the position the arrow keys lead to, so the
-//! window only forwards the key and the model is tested without a window. A core row of a cache
-//! group has at most [`MAP_COLS`] cores, which is the grid the window draws.
+//! window only forwards the key and the model is tested without a window. A core row of a block
+//! has at most [`MAP_COLS`] cores, which is the grid the window draws.
+//!
+//! The blocks carry the names the core gave them (ADR 0010 amendment P5-CPUNAMES: CCX n, the
+//! shared L3, L3 group n, the power-saving cores; a CCD heading where the core shows that level;
+//! E-core modules as frames around their cores). The core's names are the whole of it: nothing
+//! here derives a name from a vendor or a model. A frame is one cell of the grid that spans as
+//! many columns as it has cores; a row holds either single cores or frames, so the reading
+//! order, the arrow keys and the grid agree.
 
 use std::collections::BTreeSet;
 
-use rerun_core::flow::{BlockKind, CoreKind, CpuMapView, MapBlock, MapCore, MapGroup, ThreadLock};
+use rerun_core::flow::{
+    Basis, BlockKind, BlockName, CoreKind, CpuMapView, MapBlock, MapCore, MapGroup, NeutralWhy,
+    ThreadLock,
+};
 
 use crate::text::{KindWord, Lang, Msg, t};
 
@@ -221,21 +231,44 @@ pub struct CoreRender {
     pub threads: Vec<ThreadRender>,
 }
 
-/// One cache group.
+/// A cell of a block's grid: one core, or the frame of an E-core module around several.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemRender {
+    /// The grid row within the block.
+    pub row: usize,
+    /// The first column (0 to [`MAP_COLS`] - 1).
+    pub col: usize,
+    /// The columns it spans (one per core).
+    pub span: usize,
+    /// "E-core module 0 · L2 4 MB" for a frame, empty for a single core.
+    pub title: String,
+    /// The frame as a screen reader says it (empty for a single core).
+    pub label: String,
+    /// How many of the block's cores (in order, after those of the items before it) it holds.
+    pub cores: usize,
+}
+
+/// One block (a CCX, the shared L3, a neutral cache group, the power-saving cores).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockRender {
-    /// "Processor group 1": on the first cache group of a group, only on a PC with several.
+    /// "Processor group 1": on the first block of a group, only on a PC with several.
     pub group_title: Option<String>,
-    /// "Cache group 0, L3, 32 MB".
+    /// "CCD 0": on the first block of its die, only where the core shows a CCD level.
+    pub die_title: Option<String>,
+    /// "CCX 0 · L3 32 MB".
     pub title: String,
-    /// "largest cache" or "power-saving cores".
+    /// The block as a screen reader says it ("CCD 1, CCX 2, L3 16 MB").
+    pub label: String,
+    /// "largest cache" or "power-saving cores" (not where the name says so already).
     pub tag: Option<String>,
-    /// "Only this cache group".
+    /// "Only these", named "Only the processors of CCX 0".
     pub only: ActionRender,
     /// What its button sends back (`group * 4096 + llc`).
     pub only_value: i32,
-    /// Its cores.
+    /// Its cores, in reading order (the cores of a module together).
     pub cores: Vec<CoreRender>,
+    /// How they are laid out in the grid: the cells in reading order.
+    pub items: Vec<ItemRender>,
 }
 
 /// The map as it is drawn.
@@ -249,6 +282,8 @@ pub struct MapRender {
     pub name: Option<String>,
     /// What P, E and LP mean, on a PC with several kinds of core.
     pub legend: Option<String>,
+    /// What CCX and CCD mean on an AMD PC, or why the names are neutral in a virtual machine.
+    pub names_note: Option<String>,
     /// Why some processors cannot be picked (the 32-bit limit, the one group of a pick).
     pub notes: Vec<String>,
     /// The label of the quick picks.
@@ -263,7 +298,7 @@ pub struct MapRender {
     pub only_p: Option<ActionRender>,
     /// Quick pick: start from the rule.
     pub from_rule: ActionRender,
-    /// The cache groups, in the order of the map.
+    /// The blocks, in the order of the map.
     pub blocks: Vec<BlockRender>,
     /// The position Tab enters the map at (the first processor that can be used; -1: none).
     pub tab_stop: i32,
@@ -313,15 +348,26 @@ pub fn render(map: &CpuMapView, ctx: &MapCtx<'_>) -> MapRender {
     let mut places: Vec<Place> = Vec::new();
     let mut enabled: Vec<bool> = Vec::new();
     let mut blocks: Vec<BlockRender> = Vec::new();
+    // The die of the block before (a CCD heading goes before the first block of its die).
+    let mut last_die: Option<u32> = None;
     for g in &map.groups {
         for (bi, b) in g.blocks.iter().enumerate() {
             let size = b.size;
-            let title = tx(Msg::MapBlock {
-                n: b.llc,
-                level: u32::from(b.level),
-                size,
-            });
+            let title = tx(Msg::MapBlock { name: b.name, size });
+            let spoken = tx(Msg::MapBlockSpoken { name: b.name, size });
+            let die_label = b.die.map(|d| tx(Msg::MapDie { n: d }));
+            let label = match &die_label {
+                Some(d) => format!("{d}, {spoken}"),
+                None => spoken,
+            };
+            let die_title = match b.die {
+                Some(d) if last_die != Some(d) => die_label.clone(),
+                _ => None,
+            };
+            last_die = b.die;
             let tag = match (b.kind, b.largest) {
+                // The name says it already.
+                (BlockKind::LowPower, _) if matches!(b.name, BlockName::PowerSaving { .. }) => None,
                 (BlockKind::LowPower, _) => Some(tx(Msg::MapLowPower)),
                 (_, true) => Some(tx(Msg::MapLargest)),
                 _ => None,
@@ -333,13 +379,22 @@ pub fn render(map: &CpuMapView, ctx: &MapCtx<'_>) -> MapRender {
                     .iter()
                     .flat_map(|c| &c.threads)
                     .any(|t| t.locked.is_none());
+            let Laid {
+                order,
+                items,
+                spots,
+            } = layout(ctx.lang, b);
             let mut cores = Vec::new();
-            for (ci, c) in b.cores.iter().enumerate() {
-                if ci % MAP_COLS == 0 {
+            let mut prev_row: Option<usize> = None;
+            for (ci, &(lrow, col, ii)) in order.iter().zip(&spots) {
+                let c = &b.cores[*ci];
+                let it = &items[ii];
+                // A new visual row of the whole map (the arrow keys go by rows).
+                if prev_row != Some(lrow) {
                     rows.push(Vec::new());
+                    prev_row = Some(lrow);
                 }
-                let row = rows.len() - 1;
-                let col = ci % MAP_COLS;
+                let grow = rows.len() - 1;
                 let mut slots = Vec::new();
                 let mut threads = Vec::new();
                 for (si, th) in c.threads.iter().enumerate() {
@@ -350,6 +405,19 @@ pub fn render(map: &CpuMapView, ctx: &MapCtx<'_>) -> MapRender {
                     any_group |= other_group && !x86;
                     let usable = ctx.free && !x86 && !other_group;
                     let kind = word(c.kind);
+                    let reason = if x86 {
+                        tx(Msg::AdvReadCap)
+                    } else if other_group {
+                        tx(Msg::MapLockGroup)
+                    } else {
+                        String::new()
+                    };
+                    // The block (and its module) first, then why it is locked.
+                    let place = if it.label.is_empty() {
+                        label.clone()
+                    } else {
+                        format!("{label}, {}", it.label)
+                    };
                     threads.push(ThreadRender {
                         pos: to_i32(pos),
                         label: th.index.to_string(),
@@ -360,12 +428,10 @@ pub fn render(map: &CpuMapView, ctx: &MapCtx<'_>) -> MapRender {
                             kind,
                             selected,
                         }),
-                        desc: if x86 {
-                            tx(Msg::AdvReadCap)
-                        } else if other_group {
-                            tx(Msg::MapLockGroup)
+                        desc: if reason.is_empty() {
+                            place
                         } else {
-                            String::new()
+                            format!("{place}. {reason}")
                         },
                         selected,
                         enabled: usable,
@@ -374,11 +440,15 @@ pub fn render(map: &CpuMapView, ctx: &MapCtx<'_>) -> MapRender {
                         nav: [-1; 4],
                     });
                     slots.push(pos);
-                    places.push(Place { row, col, slot: si });
+                    places.push(Place {
+                        row: grow,
+                        col,
+                        slot: si,
+                    });
                     enabled.push(usable);
                     pos += 1;
                 }
-                rows[row].push(slots);
+                rows[grow].push(slots);
                 cores.push(CoreRender {
                     title: tx(Msg::MapCore { n: c.core }),
                     kind: if map.hybrid {
@@ -396,15 +466,18 @@ pub fn render(map: &CpuMapView, ctx: &MapCtx<'_>) -> MapRender {
                         n: u32::from(g.group),
                     })
                 }),
+                die_title,
                 only: ActionRender {
-                    name: format!("{only_label}: {title}"),
+                    name: tx(Msg::MapOnlyBlockName { name: b.name }),
                     label: only_label,
                     enabled: only_ok,
                 },
                 title,
+                label,
                 tag,
                 only_value: i32::from(g.group) * 4096 + i32::try_from(b.llc).unwrap_or(0),
                 cores,
+                items,
             });
         }
     }
@@ -469,6 +542,17 @@ pub fn render(map: &CpuMapView, ctx: &MapCtx<'_>) -> MapRender {
         intro: tx(Msg::MapIntro),
         name: ctx.cpu_name.map(str::to_owned),
         legend: map.hybrid.then(|| tx(Msg::MapLegend)),
+        names_note: match map.basis {
+            Basis::Amd => Some(tx(Msg::MapNamesAmd {
+                ccd: map
+                    .groups
+                    .iter()
+                    .flat_map(|g| &g.blocks)
+                    .any(|b| b.die.is_some()),
+            })),
+            Basis::Neutral(NeutralWhy::Virtual) => Some(tx(Msg::MapNamesVirtual)),
+            _ => None,
+        },
         notes,
         actions_label: tx(Msg::MapActions),
         all: action(Msg::MapAll, !usable.is_empty()),
@@ -486,6 +570,85 @@ pub fn render(map: &CpuMapView, ctx: &MapCtx<'_>) -> MapRender {
         tab_stop: first,
         first,
         last,
+    }
+}
+
+/// A block's grid (see [`layout`]): the cores in reading order (indices into the block's cores),
+/// the cells, and per core its grid row, its column and its cell.
+struct Laid {
+    order: Vec<usize>,
+    items: Vec<ItemRender>,
+    spots: Vec<(usize, usize, usize)>,
+}
+
+/// How a block's cores lie in its grid: the cores in reading order (those of an E-core module
+/// together, at the place of the module's first core), the cells (a single core or a module's
+/// frame) and, per core in that order, its grid row, its column and its cell. A row holds either
+/// single cores (at most [`MAP_COLS`]) or frames (as many as fit), so a frame is never beside a
+/// core. A module of one core, or of more cores than a row holds, is not framed.
+fn layout(lang: Lang, b: &MapBlock) -> Laid {
+    let tx = |m: Msg| t(lang, m).into_owned();
+    let module_of = |core: u32| {
+        b.modules
+            .iter()
+            .position(|m| (2..=MAP_COLS).contains(&m.cores.len()) && m.cores.contains(&core))
+    };
+    let mut order = Vec::new();
+    let mut items: Vec<ItemRender> = Vec::new();
+    let mut spots = Vec::new();
+    let mut done: BTreeSet<usize> = BTreeSet::new();
+    // The row being filled: its number, the columns used, and whether it holds frames.
+    let mut row = 0usize;
+    let mut used = 0usize;
+    let mut frames = false;
+    for (ci, c) in b.cores.iter().enumerate() {
+        let (members, title, label) = match module_of(c.core) {
+            Some(mi) => {
+                if !done.insert(mi) {
+                    continue;
+                }
+                let m = &b.modules[mi];
+                let members: Vec<usize> = b
+                    .cores
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, x)| m.cores.contains(&x.core))
+                    .map(|(i, _)| i)
+                    .collect();
+                (
+                    members,
+                    tx(Msg::MapModule { n: m.n, l2: m.l2 }),
+                    tx(Msg::MapModuleSpoken { n: m.n, l2: m.l2 }),
+                )
+            }
+            None => (vec![ci], String::new(), String::new()),
+        };
+        let span = members.len().min(MAP_COLS);
+        let framed = !title.is_empty();
+        if !items.is_empty() && (frames != framed || used + span > MAP_COLS) {
+            row += 1;
+            used = 0;
+        }
+        frames = framed;
+        let ii = items.len();
+        for (j, m) in members.iter().enumerate() {
+            order.push(*m);
+            spots.push((row, used + j, ii));
+        }
+        items.push(ItemRender {
+            row,
+            col: used,
+            span,
+            title,
+            label,
+            cores: members.len(),
+        });
+        used += span;
+    }
+    Laid {
+        order,
+        items,
+        spots,
     }
 }
 

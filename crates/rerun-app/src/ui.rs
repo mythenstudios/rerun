@@ -127,6 +127,9 @@ struct State {
     /// The processor topology as the worker read it (`Event::Topology`): with it the readout is
     /// worded here at once, without a job (data only; the window never reads the system).
     topology: Option<Result<rerun_core::hw::CpuTopology, String>>,
+    /// The structure facts that came with it (names of the map's blocks, display only; `None`
+    /// until they come or when they are unreadable).
+    facts: Option<rerun_core::sys::CpuFacts>,
     topology_asked: bool,
 }
 
@@ -271,6 +274,7 @@ where
         readout: None,
         readout_asked: None,
         topology: None,
+        facts: None,
         topology_asked: false,
     }));
     callbacks(&ui, &state);
@@ -852,6 +856,7 @@ fn poll(ui: &AppWindow, state: &Rc<RefCell<State>>) {
                     // The processors the window already has: the map and its readout are made
                     // from them (never read here).
                     g.advanced.topology = st.topology.clone();
+                    g.advanced.facts = st.facts.clone();
                     // The first page of this visit: the preselection. Later pages (after a write
                     // or a refresh) keep what is still selectable.
                     let first = st.page.is_none();
@@ -897,11 +902,17 @@ fn poll(ui: &AppWindow, state: &Rc<RefCell<State>>) {
                 }
             }
             Event::Readout { rule, vm } => advanced::answered(ui, &mut st, rule, *vm),
-            Event::Topology(t) => {
+            Event::Topology(t, facts) => {
                 st.topology = Some(*t);
+                st.facts = facts.map(|f| *f);
+                // What was worded before the names came (a readout the worker answered) is
+                // worded again with them.
+                st.readout = None;
                 let topology = st.topology.clone();
+                let facts = st.facts.clone();
                 if let Some(page) = &mut st.page {
                     page.advanced.topology = topology;
+                    page.advanced.facts = facts;
                 }
                 advanced::refresh(ui, &mut st);
             }

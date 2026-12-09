@@ -356,9 +356,9 @@ fn aa3_the_readout_comes_from_the_core_once_per_pc() {
             };
             assert_eq!(*r, rule);
             let want = if lang == Lang::En {
-                "8 of 32 logical processors: cache group 0 (L3, 32 MB), cores 0\u{2013}7, without SMT"
+                "8 of 32 logical processors: CCX 0 (L3, 32 MB), cores 0\u{2013}7, without SMT"
             } else {
-                "8 von 32 logischen Prozessoren: Cache-Gruppe 0 (L3, 32 MB), Kerne 0\u{2013}7, ohne SMT"
+                "8 von 32 logischen Prozessoren: CCX 0 (L3, 32 MB), Kerne 0\u{2013}7, ohne SMT"
             };
             assert_eq!(vm.line, want);
         }
@@ -410,10 +410,13 @@ fn aa3b_the_window_words_the_readout_as_the_worker_does() {
     for lang in Lang::ALL {
         let mut rig = launch_rig(lang);
         let ev = rig.run(Job::Topology);
-        let [Event::Topology(topo)] = ev.as_slice() else {
+        let [Event::Topology(topo, facts)] = ev.as_slice() else {
             panic!("{ev:?}")
         };
         assert!(topo.is_ok(), "{topo:?}");
+        // The facts that name the blocks come with the topology, once (CN-2).
+        let facts = facts.as_deref().expect("the facts of the 5950X world");
+        let names = vm::names_of(topo, Some(facts));
         // What the window words from the topology is what the worker answers, for any rule.
         for rule in [
             CpuRuleSpec {
@@ -428,7 +431,11 @@ fn aa3b_the_window_words_the_readout_as_the_worker_does() {
             },
         ] {
             for bitness in [Bitness::X86, Bitness::X64] {
-                let local = vm::readout(&rerun_core::flow::rule_view(topo, &rule, bitness), lang);
+                let local = vm::readout(
+                    &rerun_core::flow::rule_view(topo, &rule, bitness),
+                    lang,
+                    names.as_ref(),
+                );
                 let ev = rig.run(Job::Readout { rule, bitness });
                 let [Event::Readout { vm: worker, .. }] = ev.as_slice() else {
                     panic!("{ev:?}")
@@ -436,14 +443,34 @@ fn aa3b_the_window_words_the_readout_as_the_worker_does() {
                 assert_eq!(local, **worker);
             }
         }
+        // The block the rule selects has its name (a CCX on this AMD PC), in the worker's words.
+        let one_ccx = CpuRuleSpec {
+            max_threads: Some(8),
+            single_l3: Some(true),
+            ..CpuRuleSpec::default()
+        };
+        let ev = rig.run(Job::Readout {
+            rule: one_ccx,
+            bitness: Bitness::X64,
+        });
+        let [Event::Readout { vm: worker, .. }] = ev.as_slice() else {
+            panic!("{ev:?}")
+        };
+        assert!(worker.line.contains("CCX 0 (L3, 32 MB)"), "{}", worker.line);
         // Asked again: the same topology, read once.
         let again = rig.run(Job::Topology);
-        assert_eq!(again, ev_topology(topo));
+        assert_eq!(again, ev_topology(topo, Some(facts)));
     }
 }
 
-fn ev_topology(topo: &Result<rerun_core::hw::CpuTopology, String>) -> Vec<Event> {
-    vec![Event::Topology(Box::new(topo.clone()))]
+fn ev_topology(
+    topo: &Result<rerun_core::hw::CpuTopology, String>,
+    facts: Option<&rerun_core::sys::CpuFacts>,
+) -> Vec<Event> {
+    vec![Event::Topology(
+        Box::new(topo.clone()),
+        facts.map(|f| Box::new(f.clone())),
+    )]
 }
 
 #[test]
@@ -817,7 +844,7 @@ fn aa8_a_pick_from_the_map_is_planned_applied_live_and_undone() {
         let mut rig = launch_rig(lang);
         let before = rig.snap();
         let ev = rig.run(Job::Topology);
-        let [Event::Topology(topo)] = ev.as_slice() else {
+        let [Event::Topology(topo, _)] = ev.as_slice() else {
             panic!("{ev:?}")
         };
         let topo = (**topo).clone();

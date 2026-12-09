@@ -47,6 +47,8 @@ const STEAM: &str = r"C:\Program Files (x86)\Steam";
 const LIB: &str = r"D:\SteamLibrary";
 const G: &str = r"D:\SteamLibrary\steamapps\common\G";
 const RYZEN_5950X: &str = include_str!("../../../../tests/fixtures/cpu/ryzen9-5950x.json");
+const RYZEN_5950X_FACTS: &str =
+    include_str!("../../../../tests/fixtures/cpu/facts/ryzen9-5950x.json");
 
 /// A synthetic PE image from its non-zero byte runs (the sparse bytes of `rerun-core`'s test
 /// builder, as in `rerun-cli`'s tests).
@@ -127,6 +129,7 @@ fn bare() -> FakeSystemBuilder {
         .windows_layout()
         .dir(INSTALL)
         .topology_json(RYZEN_5950X)
+        .cpu_facts_json(RYZEN_5950X_FACTS)
         .cpu_brand(rerun_core::sys::fake::RYZEN_5950X_BRAND)
 }
 
@@ -1023,7 +1026,7 @@ fn kinds(ev: &[Event]) -> Vec<&'static str> {
             Event::System(_) => "system",
             Event::Orphans(_) => "orphans",
             Event::Readout { .. } => "readout",
-            Event::Topology(_) => "topology",
+            Event::Topology(..) => "topology",
             Event::Preview { .. } => "preview",
             Event::PreviewNone { .. } => "preview-none",
             Event::PreviewRefused { .. } => "preview-refused",
@@ -1325,3 +1328,54 @@ mod rebind;
 mod settings;
 mod store;
 mod write;
+
+/// CN-2: the structure facts that name the map's blocks come with the topology (read once per
+/// session, never per click); facts that cannot be read are `None`, so the blocks keep neutral
+/// names, and the topology still comes.
+#[test]
+fn the_facts_come_with_the_topology_and_unreadable_ones_are_none() {
+    let sys = bare().build().unwrap();
+    let mut session = Session::default();
+    let first = events_in(&sys, &mut session, &Job::Topology);
+    let [Event::Topology(topo, Some(facts))] = first.as_slice() else {
+        panic!("{first:?}")
+    };
+    assert!(topo.is_ok());
+    let names = vm::names_of(topo, Some(facts)).unwrap();
+    assert_eq!(names.basis, rerun_core::flow::Basis::Amd);
+    assert_eq!(names.blocks.len(), 2);
+    // Once per session: the same answer again, and a rescan reads them anew.
+    assert_eq!(events_in(&sys, &mut session, &Job::Topology), first);
+    let sys = bare()
+        .cpu_facts_error(rerun_core::sys::SysErrorKind::Other)
+        .build()
+        .unwrap();
+    let ev = events(&sys, &Job::Topology, Lang::En);
+    let [Event::Topology(topo, None)] = ev.as_slice() else {
+        panic!("{ev:?}")
+    };
+    assert!(topo.is_ok(), "the topology does not depend on the facts");
+    let neutral = vm::names_of(topo, None).unwrap();
+    assert_eq!(
+        neutral.basis,
+        rerun_core::flow::Basis::Neutral(rerun_core::flow::NeutralWhy::Unreadable)
+    );
+    // The readout then says the neutral name.
+    let rule = rerun_core::prim::CpuRuleSpec {
+        max_threads: Some(8),
+        single_l3: Some(true),
+        ..rerun_core::prim::CpuRuleSpec::default()
+    };
+    let ev = events(
+        &sys,
+        &Job::Readout {
+            rule,
+            bitness: rerun_core::flow::Bitness::X64,
+        },
+        Lang::En,
+    );
+    let [Event::Readout { vm, .. }] = ev.as_slice() else {
+        panic!("{ev:?}")
+    };
+    assert!(vm.line.contains("L3 group 0 (32 MB)"), "{}", vm.line);
+}

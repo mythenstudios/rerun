@@ -13,6 +13,7 @@
 use std::borrow::Cow;
 
 use rerun_core::exec::launch_result::{AppliedCpu, Ended, Mode, Priority, SkipReason, Start};
+use rerun_core::flow::BlockName;
 use rerun_core::journal::TxnId;
 
 /// A language of the app.
@@ -1932,14 +1933,15 @@ pub enum Msg {
         /// A value.
         of: u32,
     },
-    /// The readout: the one cache group of the selection.
+    /// The readout: the one block of the last-level cache of the selection, by the name the
+    /// core gave it (ADR 0010 amendment P5-CPUNAMES).
     AdvReadCache {
         /// A value.
-        n: u32,
-        /// A value.
-        level: u32,
-        /// A value.
-        mb: u64,
+        name: BlockName,
+        /// The CCD above it, when the map shows that level.
+        die: Option<u32>,
+        /// A value (bytes).
+        size: u64,
     },
     /// The readout: the label before the core numbers.
     AdvReadCores {
@@ -2077,12 +2079,10 @@ pub enum Msg {
         /// A value.
         n: u32,
     },
-    /// The title of a cache group of the map.
+    /// The title of a block of the map: its name and the size of its cache.
     MapBlock {
         /// A value.
-        n: u32,
-        /// A value.
-        level: u32,
+        name: BlockName,
         /// A value (bytes).
         size: u64,
     },
@@ -2145,6 +2145,44 @@ pub enum Msg {
     },
     /// A problem of the form: the pick names every logical processor.
     AdvErrPickAll,
+    /// The heading of a CCD above its blocks (only where the structure shows that level).
+    MapDie {
+        /// A value.
+        n: u32,
+    },
+    /// The title of an E-core module (the frame around its cores).
+    MapModule {
+        /// A value.
+        n: u32,
+        /// A value (bytes).
+        l2: u64,
+    },
+    /// A block as a screen reader says it (the accessible label and description).
+    MapBlockSpoken {
+        /// A value.
+        name: BlockName,
+        /// A value (bytes).
+        size: u64,
+    },
+    /// An E-core module as a screen reader says it.
+    MapModuleSpoken {
+        /// A value.
+        n: u32,
+        /// A value (bytes).
+        l2: u64,
+    },
+    /// The accessible name of the quick pick of one block.
+    MapOnlyBlockName {
+        /// A value.
+        name: BlockName,
+    },
+    /// Under the map on an AMD PC: what CCX (and, where shown, CCD) mean.
+    MapNamesAmd {
+        /// The map shows a CCD level.
+        ccd: bool,
+    },
+    /// Under the map in a virtual machine: why the caches have neutral names.
+    MapNamesVirtual,
 }
 
 /// The kind of a core on the map of the processors (an argument of the map's messages).
@@ -2180,6 +2218,35 @@ fn bytes(n: u64, de: bool) -> String {
         let tenths = (n.saturating_mul(10).saturating_add(MB / 2)) / MB;
         let sep = if de { ',' } else { '.' };
         format!("{}{sep}{} MB", tenths / 10, tenths % 10)
+    }
+}
+
+/// The title of a map block: "CCX 0 · L3 32 MB", "Shared L3 · 36 MB", "L3 group 1 · 32 MB",
+/// "Power-saving cores · L2 4 MB, no L3" (`sep` joins the name and the size).
+fn block_label(name: BlockName, size: u64, de: bool, sep: &str) -> String {
+    let sz = size_text(size, de);
+    match name {
+        BlockName::Ccx(n) => format!("CCX {n}{sep}L3 {sz}"),
+        BlockName::SharedL3 => format!(
+            "{}{sep}{sz}",
+            if de { "Gemeinsamer L3" } else { "Shared L3" }
+        ),
+        BlockName::CacheGroup { level, n } if de => format!("L{level}-Gruppe {n}{sep}{sz}"),
+        BlockName::CacheGroup { level, n } => format!("L{level} group {n}{sep}{sz}"),
+        BlockName::PowerSaving { level } if de => {
+            format!("Stromsparkerne{sep}L{level} {sz}, ohne L3")
+        }
+        BlockName::PowerSaving { level } => format!("Power-saving cores{sep}L{level} {sz}, no L3"),
+    }
+}
+
+/// The title of an E-core module: "E-core module 0 · L2 4 MB".
+fn module_label(n: u32, l2: u64, de: bool, sep: &str) -> String {
+    let sz = size_text(l2, de);
+    if de {
+        format!("E-Kern-Modul {n}{sep}L2 {sz}")
+    } else {
+        format!("E-core module {n}{sep}L2 {sz}")
     }
 }
 
@@ -3266,7 +3333,19 @@ fn en(m: Msg) -> Cow<'static, str> {
         AdvStartDesc => "This game's Topo names no start program. Choose the program Steam starts for your launch settings.",
         AdvReadTitle => "On this PC",
         AdvReadSel { threads, of } => return format!("{threads} of {of} logical processors").into(),
-        AdvReadCache { n, level, mb } => return format!("cache group {n} (L{level}, {mb} MB)").into(),
+        AdvReadCache { name, die, size } => {
+            let sz = size_text(size, false);
+            return match name {
+                BlockName::Ccx(n) => match die {
+                    Some(d) => format!("CCX {n} in CCD {d} (L3, {sz})"),
+                    None => format!("CCX {n} (L3, {sz})"),
+                },
+                BlockName::SharedL3 => format!("the shared L3 ({sz})"),
+                BlockName::CacheGroup { level, n } => format!("L{level} group {n} ({sz})"),
+                BlockName::PowerSaving { level } => format!("the power-saving cores (L{level}, {sz}, no L3)"),
+            }
+            .into();
+        }
         AdvReadCores { one } => {
             return if one { "core".into() } else { "cores".into() };
         }
@@ -3328,7 +3407,28 @@ fn en(m: Msg) -> Cow<'static, str> {
         MapHeading => "Processors of this PC",
         MapIntro => "Pick the logical processors the game may use: click them, or move with the arrow keys and press Space. Tab enters and leaves the map.",
         MapGroup { n } => return format!("Processor group {n}").into(),
-        MapBlock { n, level, size } => return format!("Cache group {n}, L{level}, {}", size_text(size, false)).into(),
+        MapBlock { name, size } => return block_label(name, size, false, " \u{b7} ").into(),
+        MapBlockSpoken { name, size } => return block_label(name, size, false, ", ").into(),
+        MapDie { n } => return format!("CCD {n}").into(),
+        MapModule { n, l2 } => return module_label(n, l2, false, " \u{b7} ").into(),
+        MapModuleSpoken { n, l2 } => return module_label(n, l2, false, ", ").into(),
+        MapOnlyBlockName { name } => {
+            return match name {
+                BlockName::Ccx(n) => format!("Only the processors of CCX {n}"),
+                BlockName::SharedL3 => "Only the processors of the shared L3".to_owned(),
+                BlockName::CacheGroup { level, n } => format!("Only the processors of L{level} group {n}"),
+                BlockName::PowerSaving { .. } => "Only the power-saving cores".to_owned(),
+            }
+            .into();
+        }
+        MapNamesAmd { ccd } => {
+            return if ccd {
+                "CCX: cores that share one L3 cache (AMD). CCD: the chiplet that holds them.".into()
+            } else {
+                "CCX: cores that share one L3 cache (AMD).".into()
+            };
+        }
+        MapNamesVirtual => "Virtual machine: Rerun names the caches neutrally, because its processors need not be the real ones.",
         MapLargest => "largest cache",
         MapLowPower => "power-saving cores",
         MapCore { n } => return format!("Core {n}").into(),
@@ -3360,7 +3460,7 @@ fn en(m: Msg) -> Cow<'static, str> {
         MapActions => "Quick picks",
         MapAll => "All",
         MapNone => "None",
-        MapOnlyBlock => "Only this cache group",
+        MapOnlyBlock => "Only these",
         MapOnePerCore => "One thread per core",
         MapOnlyP => "Only P-cores",
         MapFromRule => "Start from the rule",
@@ -4455,7 +4555,19 @@ fn de(m: Msg) -> Cow<'static, str> {
         AdvStartDesc => "Der Topo dieses Spiels nennt kein Startprogramm. Wähle das Programm, das Steam für deine Starteinstellungen startet.",
         AdvReadTitle => "Auf diesem PC",
         AdvReadSel { threads, of } => return format!("{threads} von {of} logischen Prozessoren").into(),
-        AdvReadCache { n, level, mb } => return format!("Cache-Gruppe {n} (L{level}, {mb} MB)").into(),
+        AdvReadCache { name, die, size } => {
+            let sz = size_text(size, true);
+            return match name {
+                BlockName::Ccx(n) => match die {
+                    Some(d) => format!("CCX {n} in CCD {d} (L3, {sz})"),
+                    None => format!("CCX {n} (L3, {sz})"),
+                },
+                BlockName::SharedL3 => format!("der gemeinsame L3 ({sz})"),
+                BlockName::CacheGroup { level, n } => format!("L{level}-Gruppe {n} ({sz})"),
+                BlockName::PowerSaving { level } => format!("die Stromsparkerne (L{level}, {sz}, ohne L3)"),
+            }
+            .into();
+        }
         AdvReadCores { one } => {
             return if one { "Kern".into() } else { "Kerne".into() };
         }
@@ -4517,7 +4629,28 @@ fn de(m: Msg) -> Cow<'static, str> {
         MapHeading => "Prozessoren dieses PCs",
         MapIntro => "Wähle die logischen Prozessoren, die das Spiel nutzen darf: klicke sie an, oder bewege dich mit den Pfeiltasten und drücke die Leertaste. Mit Tab betrittst und verlässt du die Karte.",
         MapGroup { n } => return format!("Prozessorgruppe {n}").into(),
-        MapBlock { n, level, size } => return format!("Cache-Gruppe {n}, L{level}, {}", size_text(size, true)).into(),
+        MapBlock { name, size } => return block_label(name, size, true, " \u{b7} ").into(),
+        MapBlockSpoken { name, size } => return block_label(name, size, true, ", ").into(),
+        MapDie { n } => return format!("CCD {n}").into(),
+        MapModule { n, l2 } => return module_label(n, l2, true, " \u{b7} ").into(),
+        MapModuleSpoken { n, l2 } => return module_label(n, l2, true, ", ").into(),
+        MapOnlyBlockName { name } => {
+            return match name {
+                BlockName::Ccx(n) => format!("Nur die Prozessoren von CCX {n}"),
+                BlockName::SharedL3 => "Nur die Prozessoren des gemeinsamen L3".to_owned(),
+                BlockName::CacheGroup { level, n } => format!("Nur die Prozessoren der L{level}-Gruppe {n}"),
+                BlockName::PowerSaving { .. } => "Nur die Stromsparkerne".to_owned(),
+            }
+            .into();
+        }
+        MapNamesAmd { ccd } => {
+            return if ccd {
+                "CCX: Kerne, die sich einen L3-Cache teilen (AMD). CCD: das Chiplet, das sie enthält.".into()
+            } else {
+                "CCX: Kerne, die sich einen L3-Cache teilen (AMD).".into()
+            };
+        }
+        MapNamesVirtual => "Virtuelle Maschine: Rerun benennt die Caches neutral, weil die Prozessoren dort nicht die echten sein müssen.",
         MapLargest => "grösster Cache",
         MapLowPower => "Stromsparkerne",
         MapCore { n } => return format!("Kern {n}").into(),
@@ -4549,7 +4682,7 @@ fn de(m: Msg) -> Cow<'static, str> {
         MapActions => "Schnellwahl",
         MapAll => "Alle",
         MapNone => "Keine",
-        MapOnlyBlock => "Nur diese Cache-Gruppe",
+        MapOnlyBlock => "Nur diese",
         MapOnePerCore => "Ein Thread pro Kern",
         MapOnlyP => "Nur P-Kerne",
         MapFromRule => "Von der Regel ausgehen",

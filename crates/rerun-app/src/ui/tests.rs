@@ -520,6 +520,7 @@ fn the_window_draws_its_first_frames_fast() {
                 own: None,
                 lang,
                 topology: None,
+                facts: None,
             };
             let mut g = crate::vm::game_loading(220, None, None, lang);
             *g.advanced = a.clone();
@@ -690,7 +691,7 @@ fn the_window_draws_its_first_frames_fast() {
                 window.set_size(slint::PhysicalSize::new(WIDTH, tall));
                 buf.borrow_mut()
                     .resize((WIDTH * tall) as usize, Rgb565Pixel(0));
-                let page = |json: &str, name: &str| {
+                let page = |json: &str, facts: Option<&str>, name: &str| {
                     let t: CpuTopology = serde_json::from_str(json).unwrap();
                     let mut v = a.view.clone().unwrap();
                     v.live = None;
@@ -701,12 +702,19 @@ fn the_window_draws_its_first_frames_fast() {
                         own: None,
                         lang,
                         topology: Some(Ok(t)),
+                        facts: facts.map(|f| rerun_core::sys::fake::facts_json(f).unwrap().0),
                     };
                     let mut sel = Selection::preselected(&g);
                     sel.edit(&g, Field::CpuMode(1));
                     (g, sel)
                 };
-                let (g, mut sel) = page(R5950X, "AMD Ryzen 9 5950X 16-Core Processor");
+                let (g, mut sel) = page(
+                    R5950X,
+                    Some(include_str!(
+                        "../../../../tests/fixtures/cpu/facts/ryzen9-5950x.json"
+                    )),
+                    "AMD Ryzen 9 5950X 16-Core Processor",
+                );
                 ui.set_game(super::game(&g, &sel));
                 ui.set_advanced_open(true);
                 assert!(draw(), "the map without a pick is drawn");
@@ -718,8 +726,13 @@ fn the_window_draws_its_first_frames_fast() {
                 assert_eq!(d.map.name, "AMD Ryzen 9 5950X 16-Core Processor");
                 assert_eq!(d.map.blocks.row_count(), 2);
                 let b0 = d.map.blocks.row_data(0).unwrap();
-                assert_eq!(b0.cores.row_count(), 8);
-                let c3 = b0.cores.row_data(3).unwrap();
+                assert_eq!(b0.items.row_count(), 8, "one cell per core");
+                // The blocks carry the names the core gave them (the facts of this PC), and the
+                // legend line says what a CCX is.
+                assert_eq!(b0.title, "CCX 0 \u{b7} L3 32 MB");
+                assert!(b0.die_title.is_empty() && !d.map.names_note.is_empty());
+                assert_eq!(map_cores(&b0).len(), 8);
+                let c3 = map_cores(&b0)[3].clone();
                 assert_eq!(c3.threads.row_count(), 2);
                 let t7 = c3.threads.row_data(1).unwrap();
                 assert_eq!(t7.label, "7");
@@ -748,18 +761,12 @@ fn the_window_draws_its_first_frames_fast() {
                     "the model of the cache groups is kept"
                 );
                 let b1 = d.map.blocks.row_data(1).unwrap();
-                let held = b1.cores.row_data(0).unwrap().threads.row_data(0).unwrap();
+                let held = map_cores(&b1)[0].threads.row_data(0).unwrap();
                 assert!(
                     held.selected && held.name.contains(if en { "selected" } else { "gewählt" })
                 );
                 assert!(
-                    !d.map
-                        .blocks
-                        .row_data(0)
-                        .unwrap()
-                        .cores
-                        .row_data(0)
-                        .unwrap()
+                    !map_cores(&d.map.blocks.row_data(0).unwrap())[0]
                         .threads
                         .row_data(0)
                         .unwrap()
@@ -798,19 +805,40 @@ fn the_window_draws_its_first_frames_fast() {
                 set_theme(&ui, &theme::tokens(ThemeChoice::default(), None));
                 ui.set_high_contrast(false);
                 // A hybrid PC: the kinds are told apart by their labels and the legend.
-                let (g, mut sel) = page(I9, "Intel(R) Core(TM) i9-14900K");
+                let (g, mut sel) = page(
+                    I9,
+                    Some(include_str!(
+                        "../../../../tests/fixtures/cpu/facts/i9-14900k.json"
+                    )),
+                    "Intel(R) Core(TM) i9-14900K",
+                );
                 sel.edit(&g, Field::PickPerformance);
                 ui.set_game(super::game(&g, &sel));
                 assert!(draw(), "the hybrid map is drawn");
                 let d = ui.get_game().advanced;
                 assert!(d.map.has_only_p && !d.map.legend.is_empty());
                 let b = d.map.blocks.row_data(0).unwrap();
-                assert_eq!(b.cores.row_count(), 24);
-                let kinds: Vec<String> = b.cores.iter().map(|c| c.kind.to_string()).collect();
+                assert_eq!(map_cores(&b).len(), 24);
+                // The four E-core modules are frames of four cores in rows of two; the eight
+                // P-cores are single cells.
+                assert_eq!(b.items.row_count(), 12);
+                let frames: Vec<_> = b.items.iter().filter(|i| !i.title.is_empty()).collect();
+                assert_eq!(frames.len(), 4);
+                assert!(
+                    frames
+                        .iter()
+                        .all(|f| f.span == 4 && f.cores.row_count() == 4)
+                );
+                assert!(
+                    b.title
+                        .starts_with(if en { "Shared L3" } else { "Gemeinsamer L3" })
+                );
+                assert!(d.map.names_note.is_empty(), "no legend line on Intel");
+                let kinds: Vec<String> = map_cores(&b).iter().map(|c| c.kind.to_string()).collect();
                 assert_eq!(kinds.iter().filter(|k| *k == "P").count(), 8);
                 assert_eq!(kinds.iter().filter(|k| *k == "E").count(), 16);
                 // 128 threads in two processor groups: drawn, every processor named.
-                let (g, mut sel) = page(TR, "AMD Ryzen Threadripper PRO 7980X");
+                let (g, mut sel) = page(TR, None, "AMD Ryzen Threadripper PRO 7980X");
                 sel.edit(&g, Field::Thread { group: 1, index: 5 });
                 ui.set_game(super::game(&g, &sel));
                 assert!(draw(), "the 128 threads are drawn");
@@ -819,7 +847,7 @@ fn the_window_draws_its_first_frames_fast() {
                 let mut titled = 0;
                 for b in d.map.blocks.iter() {
                     titled += usize::from(!b.group_title.is_empty());
-                    for c in b.cores.iter() {
+                    for c in map_cores(&b) {
                         for t in c.threads.iter() {
                             assert!(!t.name.is_empty());
                             n += 1;
@@ -1028,4 +1056,13 @@ fn every_processor_of_the_map_is_a_named_stop_of_the_keyboard() {
         Field::from_ui(17, 4096 * 2 + 3),
         Some(Field::PickBlock { group: 2, llc: 3 })
     );
+}
+
+/// The cores of a block of the map as the window has them, in reading order (the cells of its
+/// grid hold one core, or the cores of an E-core module).
+fn map_cores(b: &super::generated::MapBlockData) -> Vec<super::generated::MapCoreData> {
+    b.items
+        .iter()
+        .flat_map(|i| i.cores.iter().collect::<Vec<_>>())
+        .collect()
 }
