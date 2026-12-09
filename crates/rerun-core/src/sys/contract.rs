@@ -2956,7 +2956,10 @@ pub fn registry_system_contract(
 
 /// Topology contract: the topology reads, passes [`CpuTopology::validate`] (non-empty, dense
 /// `core`/`llc` numbering, …, ADR 0010) and is the same on a second read; the brand string reads
-/// and is the same on a second read. Read-only, so it runs against the fake and real Windows.
+/// and is the same on a second read; the structure facts (ADR 0010 amendment P5-CPUNAMES) read
+/// the same twice (equal facts, or an error of the same kind both times: they are display only,
+/// a PC without them keeps neutral names). Read-only, so it runs against the fake and real
+/// Windows.
 ///
 /// [`CpuTopology::validate`]: rerun_proto::cpu::CpuTopology::validate
 pub fn topology_contract(topology: &dyn Topology) -> ContractResult {
@@ -2974,6 +2977,11 @@ pub fn topology_contract(topology: &dyn Topology) -> ContractResult {
     ensure(
         ok(topology.brand(), "brand read again")? == brand,
         "brand string is stable across calls",
+    )?;
+    let kind = |r: SysResult<crate::sys::CpuFacts>| r.map_err(|e| e.kind);
+    ensure(
+        kind(topology.facts()) == kind(topology.facts()),
+        "structure facts are stable across calls",
     )
 }
 

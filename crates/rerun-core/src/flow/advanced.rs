@@ -16,7 +16,8 @@
 //!   this PC's processors a hand pick is made on (one block per cache group, cores with their
 //!   logical processors and kinds), what a pick selects here, and a rule's selection as a pick.
 //!   `rerun system --cpus` draws the map as text; the app draws it as the Advanced section's map
-//!   (slice K-3).
+//!   (slice K-3). Its blocks carry the names `hw::cpu_names` derives from the structure facts
+//!   (ADR 0010 amendment P5-CPUNAMES); the names never change the layout, the blocks or a lock.
 
 /// The layout fingerprint of a processor layout (ADR 0033) and how it is computed (validates the
 /// topology first), re-exported for the front ends.
@@ -28,6 +29,9 @@ use rerun_proto::cpu::{CpuTopology, TopologyError};
 use crate::catalog::model::Arch;
 use crate::exec::{LiveError, LiveManual, LiveState};
 use crate::fold::fold;
+/// The names of the map's blocks (ADR 0010 amendment P5-CPUNAMES), re-exported for the front
+/// ends.
+pub use crate::hw::cpu_names::{Basis, BlockName, CoreModule, NeutralWhy};
 use crate::journal::TxnId;
 use crate::path::RelPath;
 use crate::plan::ManualMethod;
@@ -35,6 +39,7 @@ use crate::policy::registry::layers::LAYER_TOKENS;
 use crate::prim::{
     CpuPickSpec, CpuRuleSpec, MachineView, MethodSpec, pick_on_this_machine, rule_on_this_machine,
 };
+use crate::sys::CpuFacts;
 use crate::topo::{GameFacts, LaunchProblem, method_without_start};
 
 use super::Guarded;
@@ -235,6 +240,12 @@ pub fn cpu_topology(g: &Guarded<'_>) -> Result<CpuTopology, String> {
     g.env().sys.topology().read().map_err(|e| e.to_string())
 }
 
+/// The CPU structure facts of this PC, for the names of the map's blocks (display only, ADR 0010
+/// amendment P5-CPUNAMES); the reason (raw text) when they cannot be read. Read with the topology.
+pub fn cpu_facts(g: &Guarded<'_>) -> Result<CpuFacts, String> {
+    g.env().sys.topology().facts().map_err(|e| e.to_string())
+}
+
 /// What the rule `rule` selects on this PC for a program of `bitness` (the readout, never part
 /// of the plan): `topo` as [`cpu_topology`] read it.
 pub fn rule_view(
@@ -286,6 +297,8 @@ pub struct CpuMapView {
     pub groups: Vec<MapGroup>,
     /// More than one efficiency class (P-, E- and LP E-cores are told apart).
     pub hybrid: bool,
+    /// The vocabulary of the blocks' names, or why they are neutral.
+    pub basis: Basis,
 }
 
 /// One processor group of the map.
@@ -313,6 +326,14 @@ pub struct MapBlock {
     pub kind: BlockKind,
     /// Its cores, in the order of their first logical processor.
     pub cores: Vec<MapCore>,
+    /// Its name (`hw::cpu_names`): a CCX, the shared L3, the power-saving cores or a neutral
+    /// cache group.
+    pub name: BlockName,
+    /// The die above it when the map shows a CCD level (the heading goes before the first block
+    /// of its die), else `None`.
+    pub die: Option<u32>,
+    /// The E-core modules inside it, in core order.
+    pub modules: Vec<CoreModule>,
 }
 
 /// What a cache group holds.
@@ -365,12 +386,25 @@ pub enum ThreadLock {
 }
 
 /// The map of `topo` for a program of `bitness` (pure; the topology is validated first, so the
-/// map and its fingerprint are those of a valid layout).
+/// map and its fingerprint are those of a valid layout). `facts` (`None`: unreadable) only name
+/// the blocks (`hw::cpu_names`): the layout, the blocks, the cores and the locks come from
+/// `topo` alone.
 ///
 /// # Errors
 /// [`TopologyError`]: the topology violates an invariant.
-pub fn cpu_map(topo: &CpuTopology, bitness: Bitness) -> Result<CpuMapView, TopologyError> {
+pub fn cpu_map(
+    topo: &CpuTopology,
+    facts: Option<&CpuFacts>,
+    bitness: Bitness,
+) -> Result<CpuMapView, TopologyError> {
     let layout = rerun_proto::cpu::pick::layout(topo)?;
+    let names = crate::hw::cpu_names::names(topo, facts);
+    let named = |llc: u32| {
+        usize::try_from(llc)
+            .ok()
+            .and_then(|i| names.blocks.get(i))
+            .cloned()
+    };
     let hybrid = topo.is_hybrid();
     let level = |llc: u32| {
         usize::try_from(llc)
@@ -392,6 +426,7 @@ pub fn cpu_map(topo: &CpuTopology, bitness: Bitness) -> Result<CpuMapView, Topol
             Some(i) => i,
             None => {
                 let (lv, size) = level(c.llc);
+                let n = named(c.llc);
                 g.blocks.push(MapBlock {
                     llc: c.llc,
                     level: lv,
@@ -399,6 +434,15 @@ pub fn cpu_map(topo: &CpuTopology, bitness: Bitness) -> Result<CpuMapView, Topol
                     largest: false,
                     kind: BlockKind::Normal,
                     cores: Vec::new(),
+                    name: n.as_ref().map_or(
+                        BlockName::CacheGroup {
+                            level: lv,
+                            n: c.llc,
+                        },
+                        |b| b.name,
+                    ),
+                    die: n.as_ref().and_then(|b| b.die),
+                    modules: n.map(|b| b.modules).unwrap_or_default(),
                 });
                 g.blocks.len() - 1
             }
@@ -471,5 +515,6 @@ pub fn cpu_map(topo: &CpuTopology, bitness: Bitness) -> Result<CpuMapView, Topol
         layout,
         groups,
         hybrid,
+        basis: names.basis,
     })
 }

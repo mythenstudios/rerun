@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "source": "datasheet",
+  "note": "Zen 2, family 17h, one CCD with two CCXs, 512 KiB L2 per core. Windows dies assumed one for the CCD (unmeasured; one die never shows a CCD level).",
+  "vendor": "amd",
+  "family": 23,
+  "virt": "bare_metal",
+  "dies": [
+    [{"group": 0, "mask": "000000000000ffff"}]
+  ],
+  "l2": [
+    {"cpus": [{"group": 0, "mask": "0000000000000003"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "000000000000000c"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000000030"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "00000000000000c0"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000000300"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000000c00"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000003000"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "000000000000c000"}], "size": 524288}
+  ]
+}

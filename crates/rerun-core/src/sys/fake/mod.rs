@@ -47,14 +47,14 @@ pub use http::{FakeHttp, FakeReply, Trip};
 pub use known_folders::FakeKnownFolders;
 pub use registry::{FakeRegistry, MAX_LINK_HOPS, RegHook};
 pub use shell::{FakeShell, Opened};
-pub use topology::{FakeTopology, RYZEN_5950X_BRAND};
+pub use topology::{FakeTopology, RYZEN_5950X_BRAND, facts_json};
 
 use super::contract::{Access, FsFixture, Held, Share};
 use super::fs::{Attrs, tag};
 use super::registry::{Hive, RegKey, RegValue};
 use super::{
-    Elevation, Firewall, Fs, FwRule, Gpu, GpuAdapter, KnownFolder, KnownFolders, Registry,
-    RegistryWrite, SysErrorKind, SysResult, System, Topology,
+    CpuFacts, Elevation, Firewall, Fs, FwRule, Gpu, GpuAdapter, KnownFolder, KnownFolders,
+    Registry, RegistryWrite, SysErrorKind, SysResult, System, Topology,
 };
 use faults::FaultHub;
 
@@ -552,6 +552,34 @@ impl FakeSystemBuilder {
     /// Reading the brand string fails with `kind`.
     pub fn cpu_brand_error(mut self, kind: SysErrorKind) -> Self {
         self.sys.topology.fail_brand_with(kind);
+        self
+    }
+
+    /// The structure facts of the processor map (ADR 0010 amendment P5-CPUNAMES). Without them
+    /// reading the facts fails (`Unsupported`). Independent of the topology.
+    pub fn cpu_facts(mut self, facts: CpuFacts) -> Self {
+        self.sys.topology.set_facts(facts);
+        self
+    }
+
+    /// The structure facts from a fixture's sidecar (`tests/fixtures/cpu/facts/<cpu>.json`,
+    /// [`facts_json`]).
+    pub fn cpu_facts_json(self, json: &str) -> Self {
+        match facts_json(json) {
+            Ok((facts, _)) => self.cpu_facts(facts),
+            Err(e) => {
+                let mut b = self;
+                if b.error.is_none() {
+                    b.error = Some(e);
+                }
+                b
+            }
+        }
+    }
+
+    /// Reading the structure facts fails with `kind`.
+    pub fn cpu_facts_error(mut self, kind: SysErrorKind) -> Self {
+        self.sys.topology.fail_facts_with(kind);
         self
     }
 

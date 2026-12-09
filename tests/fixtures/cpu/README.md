@@ -18,25 +18,46 @@ A real machine is stored **raw** as `<cpu>.raw.json` next to its expected parsed
 }
 ```
 
-`cpu_sets` are the bytes of `GetSystemCpuSetInformation(Process = NULL)`, `processor_info` those of `GetLogicalProcessorInformationEx(RelationAll)`, 64-bit layout, exactly the returned length. `rerun-core/tests/cpu_fixtures.rs` parses every raw file and compares with the JSON. The raw bytes contain no identifying data (indices, masks, cache geometry, flags): the dump test (`dump_cpu_topology`, see `docs/09-testing.md`) zeroes every CPU Set byte the parser does not read (bytes 20 to `Size` of each record: `SchedulingClass`, which Windows fills from the chip's preferred-core ranking and which differs per sample, `AllocationTag`, reserved bytes), and `cpu_fixtures.rs` checks that every committed dump has them zero. New dump: `cargo test -p rerun-core --lib dump_cpu_topology -- --ignored`, then copy `target/cpu-dump.json` to `<cpu>.raw.json` with a real description and `target/cpu-dump.parsed.json` to `<cpu>.json` after checking the shape by hand.
+`cpu_sets` are the bytes of `GetSystemCpuSetInformation(Process = NULL)`, `processor_info` those of `GetLogicalProcessorInformationEx(RelationAll)`, 64-bit layout, exactly the returned length.
 
-| File | System | Source |
-|---|---|---|
-| `ryzen9-5950x.raw.json`, `ryzen9-5950x.json` | 2 CCDs × 8 cores × 2 threads, 32 MiB L3 each, CPU Set IDs `0x100`–`0x11F` | Real dump, Windows 11 build 26300.9711 (2026-11-05). |
-| `ryzen9-5950x-smt-off.json` | **Synthetic.** The 5950X with SMT off in the firmware: 2 CCDs × 8 cores × 1 thread, 32 MiB L3 each, indices 0–15 across both CCDs | Derived from the 5950X dump (the first thread of each core, renumbered in order, CPU Set IDs `0x100`–`0x10F`); indices 0–15 still exist but mean other processors, so a hand pick made with SMT on must not apply (ADR 0033). A dump replaces it when measured. |
-| `i5-6600.json` | 4 cores, no SMT, 6 MiB L3 | Built from the datasheet. |
-| `ryzen9-7950x3d.json` | 2 CCDs × 8 cores × 2 threads; CCD 0 96 MiB L3 (V-Cache), CCD 1 32 MiB | Built from the datasheet. |
-| `ryzen9-9950x3d2.json` | 2 CCDs × 8 cores × 2 threads, 96 MiB L3 each | Built from reviews (docs/03 sources). |
-| `ryzen7-3700x.json` | 1 CCD, 2 CCX × 4 cores × 2 threads, 16 MiB L3 each | Built from the datasheet. |
-| `ryzen-ai-9-hx370.json` | 4 Zen 5 cores × 2 threads on 16 MiB L3, then 8 Zen 5c cores × 2 threads on 8 MiB L3, one efficiency class | Built from the datasheet; the class (0 for both) is an assumption until a dump. |
-| `i9-14900k.json` | 8 P-cores × 2 threads (class 1), then 16 E-cores (class 0), one 36 MiB L3 | Built from the datasheet. |
-| `core-ultra-9-285k.json` | 8 P-cores (class 1), then 16 E-cores (class 0), no SMT, one 36 MiB L3 | Built from the datasheet; enumeration order (P first) is an assumption until a dump. |
-| `core-ultra-7-155h.json` | 6 P-cores × 2 threads (class 2), 8 E-cores (class 1) on a 24 MiB L3; 2 LP E-cores (class 0) with a 2 MiB L2 as last level | Built from the datasheet; classes and order are assumptions until a dump. |
-| `core-ultra-7-258v.json` | Lunar Lake: 4 P-cores (class 1) on a 12 MiB L3; 4 LP E-cores (class 0) with a 4 MiB L2 as last level | Built from the datasheet; classes are an assumption until a dump. |
-| `core-ultra-x9-388h.json` | Panther Lake: 4 P-cores (class 1), 8 E-cores (class 0) on an 18 MiB L3; 4 LP E-cores (class 0, the same class as the E-cores) with a 4 MiB L2 as last level | Built from announcements (docs/03 sources); E and LP E in one class on purpose, the case where only the LLC separates them. |
-| `threadripper-7980x.json` | 8 CCDs × 8 cores × 2 threads, 32 MiB L3 each; two processor groups of 64 (CCD 0–3, CCD 4–7) | Built from the datasheet; the group split is an assumption until a dump. |
-| `nova-lake-2tile.json` | **Synthetic.** 2 compute tiles of 8 P-cores (class 1) + 16 E-cores (class 0) on a 36 MiB L3 each; 4 LP E-cores (class 0) with a 4 MiB L2 | Unreleased; shape from leaks (docs/03 sources), sizes invented. |
-| `zen6-12c.json` | **Synthetic.** 2 CCDs × 12 cores × 2 threads, 48 MiB L3 each | Unreleased; shape from leaks (docs/03 sources). |
+**Format 2** (P5-CPUNAMES, ADR 0010 amendment) adds three fields, read next to format 1:
+
+```json
+  "dies": ["<hex of GetLogicalProcessorInformationEx(RelationProcessorDie)>", "..."] | null,
+  "modules": ["<hex of RelationProcessorModule, research only>", "..."] | null,
+  "cpuid": { "leaf0": ["<8 hex>", "x4"], "leaf1_eax": "<8 hex>", "hypervisor": true, "hv_vendor": ["<8 hex>", "x3"] | null, "hv_ebx3": "<8 hex>" | null } | null
+```
+
+`null` for a relation Windows refused; `cpuid` holds only the allowlisted words (`sys::CpuidWords`): leaf 0, `EAX` and `ECX[31]` of leaf 1, and with a hypervisor its vendor words and `EBX` of leaf `0x4000_0003`.
+
+**Structure facts.** Every fixture has a sidecar `facts/<cpu>.json` (format 1, test input for `hw::cpu_names`; a subfolder, so the readers of the parsed fixtures above are unchanged):
+
+```json
+{ "format": 1, "source": "measured|datasheet|synthetic", "note": "where the facts come from",
+  "vendor": "amd|intel|other|no_cpuid", "family": 25, "virt": "bare_metal|root|guest",
+  "dies": [[{"group": 0, "mask": "000000000000ffff"}], "..."] | null,
+  "l2": [{"cpus": [{"group": 0, "mask": "0000000000000003"}], "size": 524288}, "..."] }
+```
+
+Masks are 16 lower-case hex digits per group. A format-2 dump must give its sidecar exactly (`cpu_fixtures.rs`), and its sidecar is `measured`; the others say in their `note` what is assumed (Windows' dies are unmeasured except on the 5950X). `names.golden` is the snapshot of the names of every fixture with its sidecar and its variants (`crates/rerun-core/src/hw/cpu_names/tests.rs`; a difference writes `target/cpu-names.golden` for review). `rerun-core/tests/cpu_fixtures.rs` parses every raw file and compares with the JSON. The raw bytes contain no identifying data (indices, masks, cache geometry, flags): the dump test (`dump_cpu_topology`, see `docs/09-testing.md`) zeroes every CPU Set byte the parser does not read (bytes 20 to `Size` of each record: `SchedulingClass`, which Windows fills from the chip's preferred-core ranking and which differs per sample, `AllocationTag`, reserved bytes), and `cpu_fixtures.rs` checks that every committed dump has them zero. New dump: `cargo test -p rerun-core --lib dump_cpu_topology -- --ignored` (writes format 2), then copy `target/cpu-dump.json` to `<cpu>.raw.json` with a real description and `target/cpu-dump.parsed.json` to `<cpu>.json` after checking the shape by hand, and write `facts/<cpu>.json` marked `measured`.
+
+| File | System | Source | facts: source |
+|---|---|---|---|
+| `ryzen9-5950x.raw.json`, `ryzen9-5950x.json` | 2 CCDs × 8 cores × 2 threads, 32 MiB L3 each, CPU Set IDs `0x100`–`0x11F` | Real dump, Windows 11 build 26300.9711 (2026-11-05). | measured (dump format 2, 2026-12-09, build 26300.10248: the topology buffers byte-identical to the first dump; root partition with VBS) |
+| `ryzen9-5950x-smt-off.json` | **Synthetic.** The 5950X with SMT off in the firmware: 2 CCDs × 8 cores × 1 thread, 32 MiB L3 each, indices 0–15 across both CCDs | Derived from the 5950X dump (the first thread of each core, renumbered in order, CPU Set IDs `0x100`–`0x10F`); indices 0–15 still exist but mean other processors, so a hand pick made with SMT on must not apply (ADR 0033). A dump replaces it when measured. | synthetic |
+| `i5-6600.json` | 4 cores, no SMT, 6 MiB L3 | Built from the datasheet. | datasheet |
+| `ryzen9-7950x3d.json` | 2 CCDs × 8 cores × 2 threads; CCD 0 96 MiB L3 (V-Cache), CCD 1 32 MiB | Built from the datasheet. | datasheet |
+| `ryzen9-9950x3d2.json` | 2 CCDs × 8 cores × 2 threads, 96 MiB L3 each | Built from reviews (docs/03 sources). | datasheet |
+| `ryzen7-3700x.json` | 1 CCD, 2 CCX × 4 cores × 2 threads, 16 MiB L3 each | Built from the datasheet. | datasheet (one die assumed) |
+| `ryzen-ai-9-hx370.json` | 4 Zen 5 cores × 2 threads on 16 MiB L3, then 8 Zen 5c cores × 2 threads on 8 MiB L3, one efficiency class | Built from the datasheet; the class (0 for both) is an assumption until a dump. | datasheet (one die assumed) |
+| `i9-14900k.json` | 8 P-cores × 2 threads (class 1), then 16 E-cores (class 0), one 36 MiB L3 | Built from the datasheet. | datasheet |
+| `core-ultra-9-285k.json` | 8 P-cores (class 1), then 16 E-cores (class 0), no SMT, one 36 MiB L3 | Built from the datasheet; enumeration order (P first) is an assumption until a dump. | datasheet (dies unknown: null) |
+| `core-ultra-7-155h.json` | 6 P-cores × 2 threads (class 2), 8 E-cores (class 1) on a 24 MiB L3; 2 LP E-cores (class 0) with a 2 MiB L2 as last level | Built from the datasheet; classes and order are assumptions until a dump. | datasheet (dies unknown: null) |
+| `core-ultra-7-258v.json` | Lunar Lake: 4 P-cores (class 1) on a 12 MiB L3; 4 LP E-cores (class 0) with a 4 MiB L2 as last level | Built from the datasheet; classes are an assumption until a dump. | datasheet (dies unknown: null) |
+| `core-ultra-x9-388h.json` | Panther Lake: 4 P-cores (class 1), 8 E-cores (class 0) on an 18 MiB L3; 4 LP E-cores (class 0, the same class as the E-cores) with a 4 MiB L2 as last level | Built from announcements (docs/03 sources); E and LP E in one class on purpose, the case where only the LLC separates them. | datasheet (dies unknown: null) |
+| `threadripper-7980x.json` | 8 CCDs × 8 cores × 2 threads, 32 MiB L3 each; two processor groups of 64 (CCD 0–3, CCD 4–7) | Built from the datasheet; the group split is an assumption until a dump. | datasheet (one die per CCD assumed) |
+| `nova-lake-2tile.json` | **Synthetic.** 2 compute tiles of 8 P-cores (class 1) + 16 E-cores (class 0) on a 36 MiB L3 each; 4 LP E-cores (class 0) with a 4 MiB L2 | Unreleased; shape from leaks (docs/03 sources), sizes invented. | synthetic |
+| `zen6-12c.json` | **Synthetic.** 2 CCDs × 12 cores × 2 threads, 48 MiB L3 each | Unreleased; shape from leaks (docs/03 sources). | synthetic |
 
 Every fixture except the real dump uses CPU Set IDs `0x100 + n` in `(group, index)` order and puts the threads of a core next to each other; a dump replaces the fixture when the hardware is available.
 

@@ -782,7 +782,7 @@ fn k7_the_readout_of_a_live_pick() {
 #[test]
 fn k7_the_map_of_the_processors() {
     // 5950X: one group, two cache groups of 8 cores with 2 threads, equal caches.
-    let m = flow::cpu_map(&fixture(R5950X), Bitness::X64).unwrap();
+    let m = flow::cpu_map(&fixture(R5950X), None, Bitness::X64).unwrap();
     assert_eq!(m.layout, Layout(L5950X));
     assert!(!m.hybrid);
     assert_eq!(m.groups.len(), 1);
@@ -806,11 +806,11 @@ fn k7_the_map_of_the_processors() {
         [0, 1]
     );
     // 7950X3D: the V-Cache CCD is the largest cache.
-    let m = flow::cpu_map(&fixture(R7950X3D), Bitness::X64).unwrap();
+    let m = flow::cpu_map(&fixture(R7950X3D), None, Bitness::X64).unwrap();
     let largest: Vec<bool> = m.groups[0].blocks.iter().map(|b| b.largest).collect();
     assert_eq!(largest.iter().filter(|l| **l).count(), 1, "{largest:?}");
     // Core Ultra 7 155H: P-, E- and LP E-cores; the LP block is marked, not locked.
-    let m = flow::cpu_map(&fixture(U155H), Bitness::X64).unwrap();
+    let m = flow::cpu_map(&fixture(U155H), None, Bitness::X64).unwrap();
     assert!(m.hybrid);
     let blocks = &m.groups[0].blocks;
     assert_eq!(blocks.len(), 2);
@@ -826,7 +826,7 @@ fn k7_the_map_of_the_processors() {
             .all(|t| t.locked.is_none())
     );
     // Threadripper 7980X: two groups of 64; for an x86 program 32 to 63 are locked.
-    let m = flow::cpu_map(&fixture(TR7980X), Bitness::X86).unwrap();
+    let m = flow::cpu_map(&fixture(TR7980X), None, Bitness::X86).unwrap();
     assert_eq!(m.groups.iter().map(|g| g.group).collect::<Vec<_>>(), [0, 1]);
     for g in &m.groups {
         for t in g
@@ -845,7 +845,7 @@ fn k7_the_map_of_the_processors() {
     // An invalid topology has no map.
     let mut bad = fixture(R5950X);
     bad.llcs.clear();
-    assert!(flow::cpu_map(&bad, Bitness::X64).is_err());
+    assert!(flow::cpu_map(&bad, None, Bitness::X64).is_err());
 }
 
 #[test]

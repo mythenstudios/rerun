@@ -10,9 +10,9 @@ use rerun_core::hw::arch::{TableError, TableErrorKind, TablePos};
 use rerun_core::hw::{
     self, ArchId, GpuArch, GpuArchTable, GpuEntry, GpuProfile, GpuVendor, SystemProfile,
 };
-use rerun_core::sys::fake::{FakeSystem, FakeSystemBuilder, RYZEN_5950X_BRAND};
+use rerun_core::sys::fake::{FakeSystem, FakeSystemBuilder, RYZEN_5950X_BRAND, facts_json};
 use rerun_core::sys::registry::{Hive, RegKey, RegValue, RegView};
-use rerun_core::sys::{GpuAdapter, SysErrorKind};
+use rerun_core::sys::{CpuFacts, CpuVendor, GpuAdapter, SysErrorKind, Virt};
 
 use super::{render, system};
 use crate::cli::Exit;
@@ -20,6 +20,8 @@ use crate::out::Out;
 use crate::out::tests::Failing;
 
 const RYZEN_5950X: &str = include_str!("../../../../tests/fixtures/cpu/ryzen9-5950x.json");
+const RYZEN_5950X_FACTS: &str =
+    include_str!("../../../../tests/fixtures/cpu/facts/ryzen9-5950x.json");
 const I5_6600: &str = include_str!("../../../../tests/fixtures/cpu/i5-6600.json");
 
 fn adapter(name: &str, vendor_id: u32, device_id: u32, vram: u64, software: bool) -> GpuAdapter {
@@ -52,6 +54,7 @@ fn dev_machine() -> FakeSystemBuilder {
     machine()
         .cpu_brand(RYZEN_5950X_BRAND)
         .topology_json(RYZEN_5950X)
+        .cpu_facts_json(RYZEN_5950X_FACTS)
 }
 
 /// The developer machine's GPUs and build, no topology and no brand string (synthetic CPUs).
@@ -615,17 +618,19 @@ fn map_of(sys: &FakeSystem) -> String {
 }
 
 /// C-TE22 (ADR 0033): `rerun system --cpus`, the map a pick is made on. Golden on the developer
-/// machine's 5950X: the layout, one group, two cache groups of eight cores with their logical
-/// processors as `--cpus` takes them.
+/// machine's 5950X with its measured structure facts (ADR 0010 amendment P5-CPUNAMES, Hyper-V
+/// root partition): the layout, the names, one group, CCX 0 and CCX 1 of eight cores (no CCD:
+/// each of Windows' dies holds one L3) with their logical processors as `--cpus` takes them.
 #[test]
 fn system_cpus_draws_the_map_of_the_5950x() {
     let mut want = String::from(
         "processor map (the numbers of rerun plan <app-id> --cpus; your own pick holds only on \
-         this processor layout):\n  processor layout 991dd876c95e1653\n  group 0: logical \
+         this processor layout):\n  processor layout 991dd876c95e1653\n  names: AMD (CCX = cores \
+         sharing one L3; CCD only where Windows' dies hold several)\n  group 0: logical \
          processors 0-31\n",
     );
     for ccd in 0..2u32 {
-        want.push_str(&format!("    cache group {ccd} (L3, 32 MiB):\n"));
+        want.push_str(&format!("    CCX {ccd} (L3, 32 MiB):\n"));
         for core in ccd * 8..ccd * 8 + 8 {
             want.push_str(&format!(
                 "      core {core}: {},{}\n",
@@ -639,12 +644,16 @@ fn system_cpus_draws_the_map_of_the_5950x() {
 
 #[test]
 fn system_cpus_names_the_kinds_the_groups_and_the_unreadable() {
-    // Core Ultra 7 155H: P-, E- and LP E-cores, the LP block marked (D2 b: pickable).
+    // Core Ultra 7 155H without structure facts: P-, E- and LP E-cores, the LP block marked (D2
+    // b: pickable), the blocks neutral and why.
     let m = map_of(&machine().topology_json(CORE_ULTRA_155H).build().unwrap());
     for line in [
         "\n  processor layout 44ae2b3446be1ca9\n",
+        "\n  names: neutral (the processor structure cannot be read: unsupported: fake topology: \
+         no cpu structure configured (FakeSystemBuilder::cpu_facts))\n",
+        "\n    L3 group 0 (24 MiB):\n",
         "\n      core 0 (P-core): 0,1\n",
-        "\n    cache group 1 (L2, 2 MiB), power-saving cores (LP E-cores): no rule selects them, \
+        "\n    L2 group 1 (2 MiB), power-saving cores (LP E-cores): no rule selects them, \
          your own pick may:\n",
         " (LP E-core): 20\n",
         " (E-core): ",
@@ -666,6 +675,155 @@ fn system_cpus_names_the_kinds_the_groups_and_the_unreadable() {
         m.starts_with("processor map (")
             && m.contains("\n  could not read the CPU topology: ")
             && !m.contains("\n  processor layout "),
+        "{m}"
+    );
+}
+
+const CORE_ULTRA_155H_FACTS: &str =
+    include_str!("../../../../tests/fixtures/cpu/facts/core-ultra-7-155h.json");
+const I9_14900K: &str = include_str!("../../../../tests/fixtures/cpu/i9-14900k.json");
+const I9_14900K_FACTS: &str = include_str!("../../../../tests/fixtures/cpu/facts/i9-14900k.json");
+
+/// `rerun system --cpus` with the names of the blocks (ADR 0010 amendment P5-CPUNAMES): the
+/// i9-14900K's shared L3 with its E-core modules, the 155H's power-saving cores, a Zen 2 part
+/// with two CCDs (built here) and the 5950X as a guest.
+#[test]
+fn system_cpus_names_the_blocks_from_the_structure() {
+    // i9-14900K: the shared L3, the P-cores directly in it, each E-core module with its cores.
+    let m = map_of(
+        &machine()
+            .topology_json(I9_14900K)
+            .cpu_facts_json(I9_14900K_FACTS)
+            .build()
+            .unwrap(),
+    );
+    assert!(m.contains(
+        "\n  names: Intel (shared L3 = one L3 for the group's cores; E-core module = E-cores \
+         sharing one L2)\n"
+    ));
+    let block = m.split_once("    shared L3 (36 MiB):\n").unwrap().1;
+    assert!(block.starts_with("      core 0 (P-core): 0,1\n"), "{m}");
+    assert!(
+        block.contains(
+            "      core 7 (P-core): 14,15\n      E-core module 0 (L2, 4 MiB):\n        \
+             core 8 (E-core): 16\n"
+        ),
+        "{m}"
+    );
+    assert!(
+        block.ends_with("      E-core module 3 (L2, 4 MiB):\n        core 20 (E-core): 28\n        core 21 (E-core): 29\n        core 22 (E-core): 30\n        core 23 (E-core): 31\n"),
+        "{m}"
+    );
+    // 155H: the shared L3 with two modules, the power-saving cores without L3.
+    let m = map_of(
+        &machine()
+            .topology_json(CORE_ULTRA_155H)
+            .cpu_facts_json(CORE_ULTRA_155H_FACTS)
+            .build()
+            .unwrap(),
+    );
+    for line in [
+        "\n    shared L3 (24 MiB):\n",
+        "\n      E-core module 1 (L2, 2 MiB):\n",
+        "\n    power-saving cores (L2, 2 MiB, no L3), LP E-cores: no rule selects them, your own \
+         pick may:\n      core 14 (LP E-core): 20\n",
+    ] {
+        assert!(m.contains(line), "{line}\n{m}");
+    }
+    // Zen 2 with two CCDs: one heading per die, before its first CCX, the CCXs below it.
+    let zen2 = topology_json(
+        &(0..16u32).map(|c| (c, 2, c / 4, 0)).collect::<Vec<_>>(),
+        &[(3, 16 << 20); 4],
+    );
+    let dies = vec![
+        (0..16u8).map(|i| (0u16, i)).collect(),
+        (16..32u8).map(|i| (0u16, i)).collect(),
+    ];
+    let m = map_of(
+        &machine()
+            .topology_json(&zen2)
+            .cpu_facts(CpuFacts {
+                vendor: CpuVendor::Amd,
+                family: Some(0x17),
+                virt: Virt::BareMetal,
+                dies: Some(dies),
+                l2: Vec::new(),
+            })
+            .build()
+            .unwrap(),
+    );
+    assert_eq!(m.matches("\n    CCD 0:\n").count(), 1, "{m}");
+    assert_eq!(m.matches("\n    CCD 1:\n").count(), 1, "{m}");
+    assert!(
+        m.contains(
+            "\n    CCD 0:\n      CCX 0 (L3, 16 MiB):\n        core 0: 0,1\n        core 1: 2,3\n"
+        ),
+        "{m}"
+    );
+    assert!(
+        m.contains("        core 3: 6,7\n      CCX 1 (L3, 16 MiB):\n"),
+        "{m}"
+    );
+    assert!(
+        m.contains("        core 7: 14,15\n    CCD 1:\n      CCX 2 (L3, 16 MiB):\n"),
+        "{m}"
+    );
+    // The developer machine as a Hyper-V guest: neutral names, said why.
+    let (measured, _) = facts_json(RYZEN_5950X_FACTS).unwrap();
+    let as_facts = |f: CpuFacts| {
+        map_of(
+            &machine()
+                .topology_json(RYZEN_5950X)
+                .cpu_facts(f)
+                .build()
+                .unwrap(),
+        )
+    };
+    let m = as_facts(CpuFacts {
+        virt: Virt::Guest,
+        ..measured.clone()
+    });
+    assert!(m.contains("\n  names: neutral (virtual machine)\n"), "{m}");
+    assert!(m.contains("\n    L3 group 1 (32 MiB):\n"), "{m}");
+    assert!(!m.contains("CCX"), "{m}");
+    // A processor without a rule.
+    let m = as_facts(CpuFacts {
+        vendor: CpuVendor::Other,
+        ..measured
+    });
+    assert!(
+        m.contains("\n  names: neutral (no rule for this processor)\n"),
+        "{m}"
+    );
+    // An unreadable structure: the error escaped, last on its line.
+    let m = map_of(
+        &machine()
+            .topology_json(RYZEN_5950X)
+            .cpu_facts_error(SysErrorKind::AccessDenied)
+            .build()
+            .unwrap(),
+    );
+    assert!(
+        m.contains("\n  names: neutral (the processor structure cannot be read: "),
+        "{m}"
+    );
+    let lines = super::cpu_map_lines(&Err("never".to_owned()), &Err("cpu structure".to_owned()));
+    assert_eq!(lines.len(), 2, "no names line without a map");
+    let topo = machine().topology_json(RYZEN_5950X).build().unwrap();
+    let lines = super::cpu_map_lines(
+        &rerun_core::sys::System::topology(&topo)
+            .read()
+            .map_err(|e| e.to_string()),
+        &Err("cpu structure: \u{1b}[31mred".to_owned()),
+    );
+    let mut out = Out::new(Vec::new());
+    out.lines(&lines).unwrap();
+    let m = String::from_utf8(out.into_inner()).unwrap();
+    assert!(!m.contains('\u{1b}'), "{m}");
+    assert!(
+        m.contains(
+            "\n  names: neutral (the processor structure cannot be read: \"cpu structure: \\u{1b}[31mred\")\n"
+        ),
         "{m}"
     );
 }

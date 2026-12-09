@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "source": "datasheet",
+  "note": "Skylake, family 6, one monolithic die, 256 KiB L2 per core.",
+  "vendor": "intel",
+  "family": 6,
+  "virt": "bare_metal",
+  "dies": [
+    [{"group": 0, "mask": "000000000000000f"}]
+  ],
+  "l2": [
+    {"cpus": [{"group": 0, "mask": "0000000000000001"}], "size": 262144},
+    {"cpus": [{"group": 0, "mask": "0000000000000002"}], "size": 262144},
+    {"cpus": [{"group": 0, "mask": "0000000000000004"}], "size": 262144},
+    {"cpus": [{"group": 0, "mask": "0000000000000008"}], "size": 262144}
+  ]
+}

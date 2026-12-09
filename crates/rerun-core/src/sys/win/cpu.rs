@@ -5,16 +5,20 @@
 //! - `GetSystemCpuSetInformation` with `Process = NULL` and `Flags = 0`: the CPU Sets of the
 //!   system, never filtered by Rerun's own affinity (the topology is a machine property).
 //! - `GetLogicalProcessorInformationEx(RelationAll)`: one call, so cores, caches and groups
-//!   come from the same snapshot.
+//!   come from the same snapshot. The display facts of the processor map (ADR 0010 amendment
+//!   P5-CPUNAMES) ask the same call site for `RelationProcessorDie` as well (the relation is a
+//!   parameter; Windows left dies out of `RelationAll` on the developer machine).
 //!
 //! Each call is a size query (null buffer), then a `u64`-aligned buffer of the reported size,
 //! retried at most [`RETRIES`] times while Windows reports `ERROR_INSUFFICIENT_BUFFER` (a
 //! processor added in between), capped at [`MAX_BUFFER`]. Only the returned length is handed
 //! on. Both functions are `clippy.toml` bans everywhere else.
 //!
-//! The processor brand string (P5-CPUMAP N-1, ADR 0010 amendment) is the one `CPUID` call site
-//! ([`brand`]): leaves `0x8000_0002..=0x8000_0004`, after leaf `0x8000_0000` says they exist.
-//! `__cpuid` is a safe function (no `unsafe`); it is a `clippy.toml` ban everywhere else.
+//! `CPUID` has one call site (`cpuid`), read by the processor brand string (P5-CPUMAP N-1, ADR
+//! 0010 amendment; [`brand`]: leaves `0x8000_0002..=0x8000_0004`, after leaf `0x8000_0000` says
+//! they exist) and by the display facts ([`cpuid_words`]: leaves 0, 1, `0x4000_0000`,
+//! `0x4000_0003`, ADR 0010 amendment P5-CPUNAMES). `__cpuid` is a safe function (no `unsafe`);
+//! it is a `clippy.toml` ban everywhere else.
 
 #![allow(
     unsafe_code,
@@ -26,9 +30,14 @@ use std::ptr;
 
 use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
 use windows_sys::Win32::System::SystemInformation::{
-    GetLogicalProcessorInformationEx, GetSystemCpuSetInformation, RelationAll,
-    SYSTEM_CPU_SET_INFORMATION, SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+    GetLogicalProcessorInformationEx, GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
 };
+pub(super) use windows_sys::Win32::System::SystemInformation::{
+    LOGICAL_PROCESSOR_RELATIONSHIP, RelationAll, RelationProcessorDie,
+};
+
+use crate::sys::CpuidWords;
 
 /// Largest buffer accepted from either call: the parser's own cap.
 pub(super) use rerun_proto::cpu::parse::MAX_BUFFER;
@@ -134,8 +143,11 @@ pub(super) fn system_cpu_sets() -> Result<Vec<u8>, CallError> {
     })
 }
 
-/// The bytes of `GetLogicalProcessorInformationEx(RelationAll)`.
-pub(super) fn processor_information() -> Result<Vec<u8>, CallError> {
+/// The bytes of `GetLogicalProcessorInformationEx(relation)`: `RelationAll` for the topology,
+/// `RelationProcessorDie` for the display facts (ADR 0010 amendment P5-CPUNAMES).
+pub(super) fn processor_information(
+    relation: LOGICAL_PROCESSOR_RELATIONSHIP,
+) -> Result<Vec<u8>, CallError> {
     sized(|buf, cap| {
         let mut returned: u32 = cap;
         let info = buf.ptr::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>();
@@ -146,8 +158,9 @@ pub(super) fn processor_information() -> Result<Vec<u8>, CallError> {
         // SAFETY: `info` is null with `returned == 0` (the size query) or points to a writable,
         // 8-aligned buffer of at least `cap` bytes (`Aligned::new(cap)`) that `buf` keeps alive
         // for the call; `returned` holds that capacity on input, so the API writes at most
-        // `cap` bytes, and is a valid u32 for the write of the result.
-        let ok = unsafe { GetLogicalProcessorInformationEx(RelationAll, info, &mut returned) };
+        // `cap` bytes, and is a valid u32 for the write of the result. `relation` is a plain
+        // value; an unknown one is refused by Windows with an error code, never a write.
+        let ok = unsafe { GetLogicalProcessorInformationEx(relation, info, &mut returned) };
         let code = if ok == 0 { last_error() } else { 0 };
         (ok != 0, returned, code)
     })
@@ -167,6 +180,20 @@ pub(super) fn brand() -> Option<[u8; 48]> {
     #[cfg(target_arch = "x86_64")]
     {
         brand_from(cpuid)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        None
+    }
+}
+
+/// The allowlisted `CPUID` words of the display facts (leaves 0, 1, `0x4000_0000`,
+/// `0x4000_0003`; [`CpuidWords::read`] decides which are asked), `None` when the target is not
+/// x86_64. Read on every call, nothing cached.
+pub(super) fn cpuid_words() -> Option<CpuidWords> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        Some(CpuidWords::read(cpuid))
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -211,9 +238,10 @@ mod tests {
     use windows_sys::Win32::System::SystemInformation::{
         CACHE_RELATIONSHIP, CacheData, CacheUnified, CpuSetInformation, GROUP_AFFINITY,
         GROUP_RELATIONSHIP, PROCESSOR_GROUP_INFO, PROCESSOR_RELATIONSHIP, RelationCache,
-        RelationGroup, RelationProcessorCore, SYSTEM_CPU_SET_INFORMATION,
-        SYSTEM_CPU_SET_INFORMATION_0_0, SYSTEM_CPU_SET_INFORMATION_ALLOCATED,
-        SYSTEM_CPU_SET_INFORMATION_REALTIME, SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+        RelationGroup, RelationProcessorCore, RelationProcessorModule, RelationProcessorPackage,
+        SYSTEM_CPU_SET_INFORMATION, SYSTEM_CPU_SET_INFORMATION_0_0,
+        SYSTEM_CPU_SET_INFORMATION_ALLOCATED, SYSTEM_CPU_SET_INFORMATION_REALTIME,
+        SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
     };
 
     use super::*;
@@ -320,6 +348,12 @@ mod tests {
         assert_eq!(u(RelationProcessorCore), parse::RELATION_PROCESSOR_CORE);
         assert_eq!(u(RelationCache), parse::RELATION_CACHE);
         assert_eq!(u(RelationGroup), parse::RELATION_GROUP);
+        assert_eq!(
+            u(RelationProcessorPackage),
+            parse::RELATION_PROCESSOR_PACKAGE
+        );
+        assert_eq!(u(RelationProcessorDie), parse::RELATION_PROCESSOR_DIE);
+        assert_eq!(u(RelationProcessorModule), parse::RELATION_PROCESSOR_MODULE);
         assert_eq!(u(CacheUnified), parse::CACHE_UNIFIED);
         assert_eq!(u(CacheData), parse::CACHE_DATA);
         assert_eq!(
@@ -379,7 +413,7 @@ mod tests {
     #[test]
     fn the_real_calls_return_records() {
         let sets = system_cpu_sets().unwrap();
-        let info = processor_information().unwrap();
+        let info = processor_information(RelationAll).unwrap();
         assert!(!sets.is_empty() && sets.len() <= MAX_BUFFER);
         assert!(!info.is_empty() && info.len() <= MAX_BUFFER);
         // The first CPU Set record reports its own size.
@@ -434,5 +468,22 @@ mod tests {
         #[cfg(target_arch = "x86_64")]
         assert!(raw.is_some_and(|r| r.iter().any(|b| *b != 0)));
         assert_eq!(brand(), raw);
+    }
+
+    /// Read-only: the real `CPUID` words name a vendor with a family, the same on a second read;
+    /// the die relation is answered (records or a refusal, never another error).
+    #[test]
+    fn the_real_facts_sources_answer() {
+        let w = cpuid_words();
+        #[cfg(target_arch = "x86_64")]
+        assert!(w.is_some_and(|w| w.family().is_some()));
+        assert_eq!(cpuid_words(), w);
+        match processor_information(RelationProcessorDie) {
+            Ok(b) => assert!(b.len() <= MAX_BUFFER),
+            Err(e) => assert!(
+                matches!(e, CallError::Win32(87 | 50)),
+                "RelationProcessorDie: {e:?}"
+            ),
+        }
     }
 }

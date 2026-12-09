@@ -1,5 +1,7 @@
 //! CPU fixtures (ADR 0010, `tests/fixtures/cpu/README.md`): every raw dump parses to its
-//! expected JSON, every fixture validates, and mutated dumps never panic the parser.
+//! expected JSON, every fixture validates, and mutated dumps never panic the parser. A dump of
+//! format 2 also holds the die and module buffers and the allowlisted `CPUID` words (ADR 0010
+//! amendment P5-CPUNAMES): they give the facts of its sidecar `facts/<cpu>.json` exactly.
 
 #![expect(
     clippy::disallowed_methods,
@@ -13,7 +15,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rerun_core::sys::{CacheUnit, CpuFacts, CpuVendor, CpuidWords, Virt};
 use rerun_proto::cpu::CpuTopology;
+use rerun_proto::cpu::parse::units::{self, UnitKind};
 use serde_json::Value;
 
 fn dir() -> PathBuf {
@@ -35,10 +39,61 @@ fn fixtures() -> Vec<(String, String)> {
     out
 }
 
-/// A raw dump: the bytes of both calls.
+/// A raw dump: the bytes of both calls; with format 2 also the die and module buffers (`None`:
+/// refused by Windows) and the `CPUID` words.
 struct Raw {
     cpu_sets: Vec<u8>,
     processor_info: Vec<u8>,
+    v2: Option<V2>,
+}
+
+struct V2 {
+    dies: Option<Vec<u8>>,
+    modules: Option<Vec<u8>>,
+    cpuid: Option<CpuidWords>,
+}
+
+/// 8 lower-case hex digits.
+fn word(name: &str, v: &Value) -> u32 {
+    let s = v
+        .as_str()
+        .unwrap_or_else(|| panic!("{name}: a cpuid word is not a string"));
+    assert!(
+        s.len() == 8 && s == s.to_ascii_lowercase(),
+        "{name}: cpuid word {s}"
+    );
+    u32::from_str_radix(s, 16).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// The dump's `cpuid` object: exactly the allowlisted words (ADR 0010 amendment P5-CPUNAMES).
+fn cpuid(name: &str, v: &Value) -> Option<CpuidWords> {
+    if v.is_null() {
+        return None;
+    }
+    let obj = v.as_object().unwrap();
+    let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        ["hv_ebx3", "hv_vendor", "hypervisor", "leaf0", "leaf1_eax"],
+        "{name}: cpuid fields"
+    );
+    let words = |v: &Value, n: usize| -> Vec<u32> {
+        let a = v.as_array().unwrap();
+        assert_eq!(a.len(), n, "{name}: cpuid words");
+        a.iter().map(|w| word(name, w)).collect()
+    };
+    let leaf0 = words(&v["leaf0"], 4);
+    Some(CpuidWords {
+        leaf0: [leaf0[0], leaf0[1], leaf0[2], leaf0[3]],
+        leaf1_eax: word(name, &v["leaf1_eax"]),
+        hypervisor: v["hypervisor"].as_bool().unwrap(),
+        hv_vendor: (!v["hv_vendor"].is_null()).then(|| {
+            let w = words(&v["hv_vendor"], 3);
+            [w[0], w[1], w[2]]
+        }),
+        hv_ebx3: (!v["hv_ebx3"].is_null()).then(|| word(name, &v["hv_ebx3"])),
+    })
 }
 
 fn hex(name: &str, field: &str, lines: &Value) -> Vec<u8> {
@@ -70,12 +125,39 @@ fn raw(name: &str, json: &str) -> Raw {
     let obj = v.as_object().unwrap();
     let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(
-        keys,
-        ["cpu_sets", "description", "format", "processor_info"],
-        "{name}: fields"
-    );
-    assert_eq!(v["format"], 1, "{name}: format");
+    let format = v["format"].as_u64();
+    let v2 = match format {
+        Some(1) => {
+            assert_eq!(
+                keys,
+                ["cpu_sets", "description", "format", "processor_info"],
+                "{name}: fields"
+            );
+            None
+        }
+        Some(2) => {
+            assert_eq!(
+                keys,
+                [
+                    "cpu_sets",
+                    "cpuid",
+                    "description",
+                    "dies",
+                    "format",
+                    "modules",
+                    "processor_info"
+                ],
+                "{name}: fields"
+            );
+            let optional = |f: &str| (!v[f].is_null()).then(|| hex(name, f, &v[f]));
+            Some(V2 {
+                dies: optional("dies"),
+                modules: optional("modules"),
+                cpuid: cpuid(name, &v["cpuid"]),
+            })
+        }
+        other => panic!("{name}: format {other:?}"),
+    };
     let description = v["description"].as_str().unwrap_or_default();
     assert!(
         !description.is_empty() && !description.contains("TODO"),
@@ -84,6 +166,7 @@ fn raw(name: &str, json: &str) -> Raw {
     Raw {
         cpu_sets: hex(name, "cpu_sets", &v["cpu_sets"]),
         processor_info: hex(name, "processor_info", &v["processor_info"]),
+        v2,
     }
 }
 
@@ -144,6 +227,111 @@ fn the_ryzen_9_5950x_dump_is_2_l3_by_8_cores_by_2_threads() {
         assert_eq!(c.core, u32::from(c.index / 2));
         assert_eq!(c.llc, u32::from(c.index / 16));
     }
+}
+
+/// The processors of a sidecar's `[{"group", "mask"}]`, sorted.
+fn sidecar_lps(v: &Value) -> Vec<(u16, u8)> {
+    let mut out = Vec::new();
+    for m in v.as_array().unwrap() {
+        let group = u16::try_from(m["group"].as_u64().unwrap()).unwrap();
+        let mask = u64::from_str_radix(m["mask"].as_str().unwrap(), 16).unwrap();
+        out.extend((0..64u8).filter(|i| mask & 1 << i != 0).map(|i| (group, i)));
+    }
+    out.sort_unstable();
+    out
+}
+
+/// A sidecar (`facts/<cpu>.json`, format 1) read independently of the fake's loader.
+fn sidecar(name: &str) -> (CpuFacts, String) {
+    let v: Value =
+        serde_json::from_str(&fs::read_to_string(dir().join("facts").join(name)).unwrap()).unwrap();
+    let facts = CpuFacts {
+        vendor: match v["vendor"].as_str().unwrap() {
+            "amd" => CpuVendor::Amd,
+            "intel" => CpuVendor::Intel,
+            "other" => CpuVendor::Other,
+            "no_cpuid" => CpuVendor::NoCpuid,
+            o => panic!("{name}: vendor {o}"),
+        },
+        family: v["family"].as_u64().map(|f| u16::try_from(f).unwrap()),
+        virt: match v["virt"].as_str().unwrap() {
+            "bare_metal" => Virt::BareMetal,
+            "root" => Virt::Root,
+            "guest" => Virt::Guest,
+            o => panic!("{name}: virt {o}"),
+        },
+        dies: v["dies"]
+            .as_array()
+            .map(|d| d.iter().map(sidecar_lps).collect()),
+        l2: v["l2"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| CacheUnit {
+                lps: sidecar_lps(&c["cpus"]),
+                size: c["size"].as_u64().unwrap(),
+            })
+            .collect(),
+    };
+    (facts, v["source"].as_str().unwrap().to_owned())
+}
+
+/// Every dump of format 2 gives the facts of its sidecar exactly, through the same path as
+/// `WinTopology::facts` (`CpuFacts::from_windows` over `parse::units`), and the sidecar of a
+/// dumped machine is marked measured. Its module buffer lists only processor records.
+#[test]
+fn every_format_2_dump_gives_the_facts_of_its_sidecar() {
+    let mut n = 0;
+    for (name, r) in raws() {
+        let Some(v2) = &r.v2 else { continue };
+        let facts =
+            CpuFacts::from_windows(&r.processor_info, v2.dies.as_deref(), v2.cpuid.as_ref())
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (expected, source) = sidecar(&name.replace(".raw.json", ".json"));
+        assert_eq!(facts, expected, "{name}");
+        assert_eq!(source, "measured", "{name}");
+        if let Some(m) = &v2.modules {
+            let u = units::units(m).unwrap_or_else(|e| panic!("{name}: modules: {e}"));
+            assert!(u.iter().all(|x| x.kind == UnitKind::Module), "{name}");
+        }
+        n += 1;
+    }
+    assert!(n >= 1, "no dump of format 2");
+}
+
+/// The 5950X's buffers through `parse::units`: Windows' two dies are the two L3s (`0xffff`,
+/// `0xffff0000`), `RelationAll` has no die, and 16 L2s of 512 KiB each cover one SMT pair.
+#[test]
+fn the_ryzen_9_5950x_dump_has_two_dies_and_sixteen_l2() {
+    let r = raw(
+        "ryzen9-5950x.raw.json",
+        &fs::read_to_string(dir().join("ryzen9-5950x.raw.json")).unwrap(),
+    );
+    let v2 = r.v2.unwrap();
+    let dies = units::units(&v2.dies.unwrap()).unwrap();
+    let mask = |lps: &[(u16, u8)]| lps.iter().fold(0u64, |m, (_, i)| m | 1 << i);
+    assert_eq!(
+        dies.iter()
+            .map(|d| (d.kind, mask(&d.lps)))
+            .collect::<Vec<_>>(),
+        [(UnitKind::Die, 0xffff), (UnitKind::Die, 0xffff_0000)]
+    );
+    let all = units::units(&r.processor_info).unwrap();
+    assert!(all.iter().all(|u| u.kind != UnitKind::Die));
+    let l2: Vec<_> = all
+        .iter()
+        .filter(|u| u.kind == UnitKind::Cache && u.level == 2)
+        .collect();
+    assert_eq!(l2.len(), 16);
+    for (k, c) in l2.iter().enumerate() {
+        assert_eq!((mask(&c.lps), c.size), (0b11 << (2 * k), 512 << 10));
+    }
+    let l3: Vec<u64> = all
+        .iter()
+        .filter(|u| u.kind == UnitKind::Cache && u.level == 3)
+        .map(|u| mask(&u.lps))
+        .collect();
+    assert_eq!(l3, [0xffff, 0xffff_0000]);
 }
 
 /// The dump scrubber zeroes every CPU Set byte the parser does not read (`20..Size`), so a

@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -23,8 +23,8 @@ use crate::sys::registry::{
     Hive, RegKey, RegLink, RegValue, RegView, Registry, RegistryWrite, reg_type,
 };
 use crate::sys::snapshot::{Scope, SnapRoot, Snapshot, snapshot};
+use crate::sys::{CpuFacts, SysError, SysErrorKind, SysResult, System, Topology};
 use crate::sys::{DriverVersion, GpuAdapter, KnownFolder};
-use crate::sys::{SysErrorKind, SysResult, System, Topology};
 use rerun_proto::cpu::CpuTopology;
 use sha2::{Digest, Sha256};
 
@@ -538,6 +538,9 @@ impl Topology for RawTopology {
     fn brand(&self) -> SysResult<Option<[u8; 48]>> {
         Ok(None)
     }
+    fn facts(&self) -> SysResult<CpuFacts> {
+        Err(SysError::new(SysErrorKind::Unsupported, "none"))
+    }
 }
 
 #[test]
@@ -567,6 +570,9 @@ impl Topology for Flapping {
     fn brand(&self) -> SysResult<Option<[u8; 48]>> {
         Ok(None)
     }
+    fn facts(&self) -> SysResult<CpuFacts> {
+        Err(SysError::new(SysErrorKind::Unsupported, "none"))
+    }
 }
 
 #[test]
@@ -586,6 +592,9 @@ impl Topology for FlappingBrand {
     fn brand(&self) -> SysResult<Option<[u8; 48]>> {
         Ok(Some([self.0.fetch_add(1, Ordering::Relaxed); 48]))
     }
+    fn facts(&self) -> SysResult<CpuFacts> {
+        Err(SysError::new(SysErrorKind::Unsupported, "none"))
+    }
 }
 
 #[test]
@@ -593,6 +602,106 @@ fn the_topology_contract_catches_an_unstable_brand() {
     let t = serde_json::from_str(I5_6600).unwrap();
     let err = topology_contract(&FlappingBrand(0.into(), t)).unwrap_err();
     assert!(err.contains("brand string is stable"), "{err}");
+}
+
+/// A stable topology and brand whose structure facts differ on every second read.
+struct FlappingFacts(AtomicU16, CpuTopology);
+
+impl Topology for FlappingFacts {
+    fn read(&self) -> SysResult<CpuTopology> {
+        Ok(self.1.clone())
+    }
+    fn brand(&self) -> SysResult<Option<[u8; 48]>> {
+        Ok(None)
+    }
+    fn facts(&self) -> SysResult<CpuFacts> {
+        let (f, _) = super::facts_json(RYZEN_5950X_FACTS).unwrap();
+        Ok(CpuFacts {
+            family: Some(self.0.fetch_add(1, Ordering::Relaxed)),
+            ..f
+        })
+    }
+}
+
+#[test]
+fn the_topology_contract_catches_unstable_facts() {
+    let t = serde_json::from_str(I5_6600).unwrap();
+    let err = topology_contract(&FlappingFacts(0.into(), t)).unwrap_err();
+    assert!(err.contains("structure facts are stable"), "{err}");
+}
+
+const RYZEN_5950X_FACTS: &str =
+    include_str!("../../../../../tests/fixtures/cpu/facts/ryzen9-5950x.json");
+
+/// The structure facts (ADR 0010 amendment P5-CPUNAMES): none by default (`Unsupported`), set
+/// apart from the topology and kept when a topology fixture follows, a configured error, and
+/// the sidecar loader's refusals.
+#[test]
+fn the_structure_facts_are_configured_apart_from_the_topology() {
+    let sys = FakeSystem::builder()
+        .topology_json(RYZEN_5950X)
+        .build()
+        .unwrap();
+    assert_eq!(
+        sys.topology().facts().unwrap_err().kind,
+        SysErrorKind::Unsupported
+    );
+    let (facts, source) = super::facts_json(RYZEN_5950X_FACTS).unwrap();
+    assert_eq!(source, "measured");
+    assert_eq!(facts.vendor, crate::sys::CpuVendor::Amd);
+    assert_eq!(facts.virt, crate::sys::Virt::Root);
+    let dies = facts.dies.as_ref().unwrap();
+    assert_eq!(dies.len(), 2);
+    assert_eq!(dies[1][0], (0, 16));
+    assert_eq!(facts.l2.len(), 16);
+    assert!(
+        facts
+            .l2
+            .iter()
+            .all(|c| c.size == 512 << 10 && c.lps.len() == 2)
+    );
+    // Set before the topology: kept.
+    let sys = FakeSystem::builder()
+        .cpu_facts_json(RYZEN_5950X_FACTS)
+        .topology_json(RYZEN_5950X)
+        .build()
+        .unwrap();
+    assert_eq!(sys.topology().facts().unwrap(), facts);
+    topology_contract(sys.topology()).unwrap();
+    let sys = FakeSystem::builder()
+        .topology_json(RYZEN_5950X)
+        .cpu_facts_error(SysErrorKind::AccessDenied)
+        .build()
+        .unwrap();
+    assert_eq!(
+        sys.topology().facts().unwrap_err().kind,
+        SysErrorKind::AccessDenied
+    );
+    topology_contract(sys.topology()).unwrap();
+    // The loader refuses another format, an unknown field, an empty note and a bad mask.
+    let good = RYZEN_5950X_FACTS;
+    for bad in [
+        good.replacen("\"format\": 1", "\"format\": 2", 1),
+        good.replacen("\"note\"", "\"extra\": 1, \"note\"", 1),
+        good.replacen("\"vendor\": \"amd\"", "\"vendor\": \"AMD\"", 1),
+        good.replacen("000000000000ffff", "000000000000FFFF", 1),
+        good.replacen("000000000000ffff", "ffff", 1),
+        good.replacen("000000000000ffff", "0x0000000000ffff", 1),
+    ] {
+        assert_ne!(bad, good);
+        assert!(super::facts_json(&bad).is_err(), "{bad}");
+        assert!(
+            FakeSystem::builder().cpu_facts_json(&bad).build().is_err(),
+            "{bad}"
+        );
+    }
+    let empty_note = serde_json::to_string(&{
+        let mut v: serde_json::Value = serde_json::from_str(good).unwrap();
+        v["note"] = serde_json::Value::from(" ");
+        v
+    })
+    .unwrap();
+    assert!(super::facts_json(&empty_note).is_err());
 }
 
 fn adapter(name: &str, luid: u64) -> GpuAdapter {

@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "source": "datasheet",
+  "note": "Lunar Lake, family 6; 2.5 MiB L2 per P-core, the four LP E-cores share a 4 MiB L2 without L3. Windows dies unknown on a tiled part.",
+  "vendor": "intel",
+  "family": 6,
+  "virt": "bare_metal",
+  "dies": null,
+  "l2": [
+    {"cpus": [{"group": 0, "mask": "0000000000000001"}], "size": 2621440},
+    {"cpus": [{"group": 0, "mask": "0000000000000002"}], "size": 2621440},
+    {"cpus": [{"group": 0, "mask": "0000000000000004"}], "size": 2621440},
+    {"cpus": [{"group": 0, "mask": "0000000000000008"}], "size": 2621440},
+    {"cpus": [{"group": 0, "mask": "00000000000000f0"}], "size": 4194304}
+  ]
+}

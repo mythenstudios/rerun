@@ -1,27 +1,29 @@
 //! `rerun system` (ADR 0016): the system profile (ADR 0015) in four blocks, GPU, CPU, OS and
 //! Conditions. Read-only; rendering is pure. The CPU block starts with the processor name
-//! (P5-CPUMAP N-1): untrusted, escaped, display only (no condition).
+//! (P5-CPUMAP N-1): untrusted, escaped, display only (no condition). `--cpus` draws the map of
+//! the processors with the names of its blocks (ADR 0010 amendment P5-CPUNAMES): CCX, CCD, the
+//! shared L3, E-core modules, the power-saving cores, or neutral cache groups.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 use rerun_core::escape;
-use rerun_core::flow::{self, BlockKind, CoreKind};
+use rerun_core::flow::{self, Basis, BlockKind, CoreKind, NeutralWhy};
 use rerun_core::hw::arch::TableError;
 use rerun_core::hw::{
     self, ArchFact, CpuTopology, Fact, GpuArch, GpuArchTable, GpuFacts, GpuProfile, IntegratedFact,
     ProfileError, SystemProfile, VendorFact,
 };
 use rerun_core::prim::launch_method::processor_ranges;
-use rerun_core::sys::System;
+use rerun_core::sys::{CpuFacts, System};
 
 use crate::cli::Exit;
-use crate::messages::{ArchText, CacheLevel, FactText, Heading, Message, NotUniform};
+use crate::messages::{ArchText, CacheLevel, FactText, Heading, MapNames, Message, NotUniform};
 use crate::out::{Out, failed};
 
 /// Reads the profile with the built-in architecture table and prints it; with `cpus` only the
-/// map of the processors (ADR 0033), from the topology alone. Exit 0 also when a part could not
-/// be read; 1 only for a write error other than a closed pipe.
+/// map of the processors (ADR 0033), from the topology, named from the structure facts. Exit 0
+/// also when a part could not be read; 1 only for a write error other than a closed pipe.
 pub fn system<W: Write, E: Write>(
     sys: &dyn System,
     cpus: bool,
@@ -30,7 +32,8 @@ pub fn system<W: Write, E: Write>(
 ) -> Exit {
     let written = if cpus {
         let topo = sys.topology().read().map_err(|e| e.to_string());
-        out.lines(&cpu_map_lines(&topo))
+        let facts = sys.topology().facts().map_err(|e| e.to_string());
+        out.lines(&cpu_map_lines(&topo, &facts))
     } else {
         let table = GpuArchTable::builtin();
         let profile = hw::read(sys, table.as_ref().ok().copied());
@@ -42,13 +45,20 @@ pub fn system<W: Write, E: Write>(
     }
 }
 
-/// The map of the processors as lines (`rerun system --cpus`, ADR 0033): the layout, then per
-/// processor group its cache groups and their cores with their logical processors, the numbers
-/// `rerun plan <app-id> --cpus` takes. `topo`: the topology, or why it cannot be read (raw).
-pub fn cpu_map_lines(topo: &Result<CpuTopology, String>) -> Vec<Message<'static>> {
+/// The map of the processors as lines (`rerun system --cpus`, ADR 0033): the layout, which names
+/// the blocks carry, then per processor group its blocks (with a CCD heading where the map shows
+/// one, E-core modules inside) and their cores with their logical processors, the numbers
+/// `rerun plan <app-id> --cpus` takes. `topo`: the topology, or why it cannot be read (raw);
+/// `facts`: the structure facts, or why they cannot be read (raw), only for the names.
+pub fn cpu_map_lines(
+    topo: &Result<CpuTopology, String>,
+    facts: &Result<CpuFacts, String>,
+) -> Vec<Message<'static>> {
     let mut m = vec![Message::CpuMapHeading];
     let map = match topo {
-        Ok(t) => flow::cpu_map(t, flow::Bitness::X64).map_err(|e| e.to_string()),
+        Ok(t) => {
+            flow::cpu_map(t, facts.as_ref().ok(), flow::Bitness::X64).map_err(|e| e.to_string())
+        }
         Err(e) => Err(e.clone()),
     };
     let map = match map {
@@ -60,6 +70,19 @@ pub fn cpu_map_lines(topo: &Result<CpuTopology, String>) -> Vec<Message<'static>
     };
     m.push(Message::CpuMapLayout {
         layout: map.layout.to_hex(),
+    });
+    m.push(match (map.basis, facts) {
+        (Basis::Neutral(NeutralWhy::Unreadable), Err(e)) => {
+            Message::CpuMapNamesUnreadable { error: owned(e) }
+        }
+        (b, _) => Message::CpuMapNames {
+            names: match b {
+                Basis::Amd => MapNames::Amd,
+                Basis::Intel => MapNames::Intel,
+                Basis::Neutral(NeutralWhy::Virtual) => MapNames::Virtual,
+                Basis::Neutral(_) => MapNames::NoRule,
+            },
+        },
     });
     let mut wide = false;
     for g in &map.groups {
@@ -74,15 +97,37 @@ pub fn cpu_map_lines(topo: &Result<CpuTopology, String>) -> Vec<Message<'static>
             group: g.group,
             processors: processor_ranges(all),
         });
+        let mut last_die = None;
         for b in &g.blocks {
+            // The CCD heading goes before the first block of its die.
+            if b.die.is_some() && b.die != last_die {
+                m.push(Message::CpuMapDie {
+                    die: b.die.unwrap_or_default(),
+                });
+            }
+            last_die = b.die;
+            let deep = b.die.is_some();
             m.push(Message::CpuMapBlock {
-                llc: b.llc,
+                name: b.name,
                 level: b.level,
                 size: b.size,
                 largest: b.largest,
                 low_power: b.kind == BlockKind::LowPower,
+                deep,
             });
+            let mut shown = Vec::new();
             for c in &b.cores {
+                let module = b.modules.iter().find(|x| x.cores.contains(&c.core));
+                if let Some(x) = module
+                    && !shown.contains(&x.n)
+                {
+                    shown.push(x.n);
+                    m.push(Message::CpuMapModule {
+                        n: x.n,
+                        l2: x.l2,
+                        deep,
+                    });
+                }
                 m.push(Message::CpuMapCore {
                     core: c.core,
                     kind: match c.kind {
@@ -94,6 +139,7 @@ pub fn cpu_map_lines(topo: &Result<CpuTopology, String>) -> Vec<Message<'static>
                     threads: processor_ranges(
                         c.threads.iter().fold(0, |acc, t| acc | (1u64 << t.index)),
                     ),
+                    depth: u8::from(deep) + u8::from(module.is_some()),
                 });
             }
         }

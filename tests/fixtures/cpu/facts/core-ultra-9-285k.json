@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "source": "datasheet",
+  "note": "Arrow Lake, family 6; 3 MiB L2 per P-core, 4 MiB L2 per E-core module of 4 cores. Windows dies unknown on a tiled part (no rule reads them on Intel).",
+  "vendor": "intel",
+  "family": 6,
+  "virt": "bare_metal",
+  "dies": null,
+  "l2": [
+    {"cpus": [{"group": 0, "mask": "0000000000000001"}], "size": 3145728},
+    {"cpus": [{"group": 0, "mask": "0000000000000002"}], "size": 3145728},
+    {"cpus": [{"group": 0, "mask": "0000000000000004"}], "size": 3145728},
+    {"cpus": [{"group": 0, "mask": "0000000000000008"}], "size": 3145728},
+    {"cpus": [{"group": 0, "mask": "0000000000000010"}], "size": 3145728},
+    {"cpus": [{"group": 0, "mask": "0000000000000020"}], "size": 3145728},
+    {"cpus": [{"group": 0, "mask": "0000000000000040"}], "size": 3145728},
+    {"cpus": [{"group": 0, "mask": "0000000000000080"}], "size": 3145728},
+    {"cpus": [{"group": 0, "mask": "0000000000000f00"}], "size": 4194304},
+    {"cpus": [{"group": 0, "mask": "000000000000f000"}], "size": 4194304},
+    {"cpus": [{"group": 0, "mask": "00000000000f0000"}], "size": 4194304},
+    {"cpus": [{"group": 0, "mask": "0000000000f00000"}], "size": 4194304}
+  ]
+}

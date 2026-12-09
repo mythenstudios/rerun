@@ -122,7 +122,7 @@ impl AdvancedVm {
     /// processors are known, or when they are unreadable or invalid).
     fn map_in(&self, v: &AdvancedView) -> Option<CpuMapView> {
         match &self.topology {
-            Some(Ok(t)) => cpu_map(t, v.bitness).ok(),
+            Some(Ok(t)) => cpu_map(t, None, v.bitness).ok(),
             _ => None,
         }
     }

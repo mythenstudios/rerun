@@ -24,6 +24,7 @@ use rerun_core::detect::exe::{ApiReport, Hashes};
 use rerun_core::detect::pe::Machine;
 use rerun_core::detect::steam::{AppState, RootSource};
 use rerun_core::escape::Shown;
+use rerun_core::flow::BlockName;
 use rerun_core::hw::GpuVendor;
 
 pub use helper::HelperMsg;
@@ -277,10 +278,25 @@ pub enum Message<'a> {
         /// Its logical processors as `--cpus` takes them.
         processors: String,
     },
-    /// One cache group of a processor group.
+    /// Which names the map's blocks carry (ADR 0010 amendment P5-CPUNAMES).
+    CpuMapNames {
+        /// The vocabulary, or why the names are neutral.
+        names: MapNames,
+    },
+    /// The names are neutral because the structure facts cannot be read.
+    CpuMapNamesUnreadable {
+        /// Why (escaped).
+        error: Shown<'a>,
+    },
+    /// A die above its blocks (the CCD level, shown only where a die holds several L3s).
+    CpuMapDie {
+        /// Its dense number.
+        die: u32,
+    },
+    /// One block (last-level cache) of a processor group.
     CpuMapBlock {
-        /// Its number.
-        llc: u32,
+        /// Its name.
+        name: BlockName,
         /// Its cache level.
         level: u8,
         /// Its size in bytes.
@@ -289,6 +305,17 @@ pub enum Message<'a> {
         largest: bool,
         /// LP E-cores.
         low_power: bool,
+        /// Below a die heading.
+        deep: bool,
+    },
+    /// An E-core module inside a block: the cores sharing one L2.
+    CpuMapModule {
+        /// Its number.
+        n: u32,
+        /// Its L2 in bytes.
+        l2: u64,
+        /// Below a die heading.
+        deep: bool,
     },
     /// One core with its logical processors.
     CpuMapCore {
@@ -298,6 +325,8 @@ pub enum Message<'a> {
         kind: Option<&'static str>,
         /// Its logical processors as `--cpus` takes them.
         threads: String,
+        /// Extra indentation: one step below a die heading, one inside a module.
+        depth: u8,
     },
     /// A group has logical processors with an index of 32 or above.
     CpuMapX86,
@@ -540,6 +569,35 @@ impl fmt::Display for CacheLevel {
 
 /// Bytes as MiB when whole, else KiB.
 struct Size(u64);
+
+/// The vocabulary of the map's blocks as `rerun system --cpus` names it (ADR 0010 amendment
+/// P5-CPUNAMES); only Rerun's words, nothing read from the processor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapNames {
+    /// AMD Zen.
+    Amd,
+    /// Intel.
+    Intel,
+    /// A virtual machine: neutral.
+    Virtual,
+    /// A processor without a rule: neutral.
+    NoRule,
+}
+
+impl fmt::Display for MapNames {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Amd => {
+                "AMD (CCX = cores sharing one L3; CCD only where Windows' dies hold several)"
+            }
+            Self::Intel => {
+                "Intel (shared L3 = one L3 for the group's cores; E-core module = E-cores sharing one L2)"
+            }
+            Self::Virtual => "neutral (virtual machine)",
+            Self::NoRule => "neutral (no rule for this processor)",
+        })
+    }
+}
 
 impl fmt::Display for Size {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -820,35 +878,67 @@ impl fmt::Display for Message<'_> {
                 f,
                 "  group {group}: logical processors {processors} (pick them with --cpus {group}:<list>)"
             ),
+            Self::CpuMapNames { names } => write!(f, "  names: {names}"),
+            Self::CpuMapNamesUnreadable { error } => write!(
+                f,
+                "  names: neutral (the processor structure cannot be read: {error})"
+            ),
+            Self::CpuMapDie { die } => write!(f, "    CCD {die}:"),
             Self::CpuMapBlock {
-                llc,
+                name,
                 level,
                 size,
                 largest,
                 low_power,
+                deep,
             } => {
-                write!(f, "    cache group {llc} (L{level}, {}", Size(*size))?;
+                f.write_str(if *deep { "      " } else { "    " })?;
+                match name {
+                    BlockName::Ccx(n) => write!(f, "CCX {n} (L{level}, {}", Size(*size))?,
+                    BlockName::SharedL3 => write!(f, "shared L3 ({}", Size(*size))?,
+                    BlockName::CacheGroup { level, n } => {
+                        write!(f, "L{level} group {n} ({}", Size(*size))?;
+                    }
+                    BlockName::PowerSaving { level } => {
+                        write!(f, "power-saving cores (L{level}, {}, no L3", Size(*size))?;
+                    }
+                }
                 if *largest {
                     f.write_str(", the largest cache")?;
                 }
                 f.write_str(")")?;
                 if *low_power {
-                    f.write_str(
-                        ", power-saving cores (LP E-cores): no rule selects them, your own pick may",
-                    )?;
+                    f.write_str(match name {
+                        BlockName::PowerSaving { .. } => {
+                            ", LP E-cores: no rule selects them, your own pick may"
+                        }
+                        _ => {
+                            ", power-saving cores (LP E-cores): no rule selects them, your own pick may"
+                        }
+                    })?;
                 }
                 f.write_str(":")
             }
+            Self::CpuMapModule { n, l2, deep } => write!(
+                f,
+                "{}E-core module {n} (L2, {}):",
+                if *deep { "        " } else { "      " },
+                Size(*l2)
+            ),
             Self::CpuMapCore {
                 core,
-                kind: Some(kind),
+                kind,
                 threads,
-            } => write!(f, "      core {core} ({kind}): {threads}"),
-            Self::CpuMapCore {
-                core,
-                kind: None,
-                threads,
-            } => write!(f, "      core {core}: {threads}"),
+                depth,
+            } => {
+                for _ in 0..*depth {
+                    f.write_str("  ")?;
+                }
+                match kind {
+                    Some(kind) => write!(f, "      core {core} ({kind}): {threads}"),
+                    None => write!(f, "      core {core}: {threads}"),
+                }
+            }
             Self::CpuMapX86 => f.write_str(
                 "  a 32-bit game can use logical processors 0 to 31 of a group only",
             ),

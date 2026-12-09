@@ -965,17 +965,49 @@ fn scrub_cpu_sets(sets: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Writes the raw bytes of both topology calls to `target/cpu-dump.json` (fixture format 1,
-/// `tests/fixtures/cpu/README.md`; unread bytes zeroed, see [`scrub_cpu_sets`]) and the
-/// parsed topology to `target/cpu-dump.parsed.json`. Read-only on the system; run by hand on a
-/// machine whose fixture is wanted:
-/// `cargo test -p rerun-core --lib dump_cpu_topology -- --ignored`, then fill in the
+/// A buffer of an optional relation as a JSON value: its hex lines, or `null` when Windows
+/// refused the relation.
+fn hex_or_null(bytes: Option<&[u8]>) -> String {
+    match bytes {
+        None => "null".to_owned(),
+        Some([]) => "[]".to_owned(),
+        Some(b) => format!("[\n{}\n  ]", hex_lines(b)),
+    }
+}
+
+/// The allowlisted `CPUID` words (`sys::CpuidWords`) as the dump's `cpuid` object: words as 8
+/// lower-case hex digits, `null` where not read.
+fn cpuid_json(w: Option<&crate::sys::CpuidWords>) -> String {
+    let Some(w) = w else {
+        return "null".to_owned();
+    };
+    let hex = |v: u32| format!("\"{v:08x}\"");
+    let list = |v: &[u32]| v.iter().map(|x| hex(*x)).collect::<Vec<_>>().join(", ");
+    format!(
+        "{{ \"leaf0\": [{}], \"leaf1_eax\": {}, \"hypervisor\": {}, \"hv_vendor\": {}, \"hv_ebx3\": {} }}",
+        list(&w.leaf0),
+        hex(w.leaf1_eax),
+        w.hypervisor,
+        w.hv_vendor
+            .map_or("null".to_owned(), |v| format!("[{}]", list(&v))),
+        w.hv_ebx3.map_or("null".to_owned(), hex),
+    )
+}
+
+/// Writes the raw bytes of the topology calls to `target/cpu-dump.json` (fixture format 2,
+/// `tests/fixtures/cpu/README.md`; unread CPU Set bytes zeroed, see [`scrub_cpu_sets`]): the two
+/// buffers of the topology, the buffers of `RelationProcessorDie` and `RelationProcessorModule`
+/// (`null` when refused) and the allowlisted `CPUID` words; and the parsed topology to
+/// `target/cpu-dump.parsed.json`. Read-only on the system; run by hand on a machine whose fixture
+/// is wanted: `cargo test -p rerun-core --lib dump_cpu_topology -- --ignored`, then fill in the
 /// description.
 #[test]
 #[ignore = "writes target/cpu-dump.json from this machine; run by hand for a new fixture"]
 fn dump_cpu_topology() {
+    use super::cpu::{RelationAll, RelationProcessorDie};
+    use windows_sys::Win32::System::SystemInformation::RelationProcessorModule;
     let sets = super::cpu::system_cpu_sets().unwrap();
-    let info = super::cpu::processor_information().unwrap();
+    let info = super::cpu::processor_information(RelationAll).unwrap();
     let parsed =
         rerun_proto::cpu::CpuTopology::from_windows(&sets, &info).unwrap_or_else(|e| panic!("{e}"));
     let scrubbed = scrub_cpu_sets(&sets);
@@ -983,16 +1015,29 @@ fn dump_cpu_topology() {
         rerun_proto::cpu::CpuTopology::from_windows(&scrubbed, &info),
         Ok(parsed.clone())
     );
+    let optional = |relation| match super::cpu::processor_information(relation) {
+        Ok(b) => Some(b),
+        Err(super::cpu::CallError::Win32(87 | 50)) => None,
+        Err(e) => panic!("relation {relation}: {e:?}"),
+    };
+    let dies = optional(RelationProcessorDie);
+    let modules = optional(RelationProcessorModule);
+    let words = super::cpu::cpuid_words();
+    // The facts the dump stands for parse from its own bytes.
+    crate::sys::CpuFacts::from_windows(&info, dies.as_deref(), words.as_ref()).unwrap();
     let raw = [
         "{".to_owned(),
-        "  \"format\": 1,".to_owned(),
+        "  \"format\": 2,".to_owned(),
         "  \"description\": \"TODO: CPU model, Windows build\",".to_owned(),
         "  \"cpu_sets\": [".to_owned(),
         hex_lines(&scrubbed),
         "  ],".to_owned(),
         "  \"processor_info\": [".to_owned(),
         hex_lines(&info),
-        "  ]".to_owned(),
+        "  ],".to_owned(),
+        format!("  \"dies\": {},", hex_or_null(dies.as_deref())),
+        format!("  \"modules\": {},", hex_or_null(modules.as_deref())),
+        format!("  \"cpuid\": {}", cpuid_json(words.as_ref())),
         "}".to_owned(),
         String::new(),
     ]

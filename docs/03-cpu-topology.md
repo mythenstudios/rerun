@@ -11,9 +11,11 @@ Topos speak in **rules**, not in thread numbers. Rerun reads the topology from W
 Two Windows calls, parsed together (ADR 0010):
 
 - `GetSystemCpuSetInformation` (system-wide, `Process = NULL`): per logical processor the CPU Set `Id`, `Group`, `LogicalProcessorIndex`, `CoreIndex`, `LastLevelCacheIndex`, `EfficiencyClass` and the flags. Authoritative for the CPU Set ID, the set of `(group, index)` and the flags.
-- `GetLogicalProcessorInformationEx(RelationAll)`, one call: cores (`RelationProcessorCore`), caches with level, type, size and group masks (`RelationCache`), active groups (`RelationGroup`). Authoritative for core and LLC membership (per logical processor the highest-level unified or data cache that contains it), LLC level and size. Other relationships (die, module, NUMA, package) are skipped.
+- `GetLogicalProcessorInformationEx(RelationAll)`, one call: cores (`RelationProcessorCore`), caches with level, type, size and group masks (`RelationCache`), active groups (`RelationGroup`). Authoritative for core and LLC membership (per logical processor the highest-level unified or data cache that contains it), LLC level and size. Other relationships (die, module, NUMA, package) are skipped by the topology parser.
 
 Next to them, not part of the topology: the processor name for display (`sys::Topology::brand`, P5-CPUMAP N-1), the 48 bytes of `CPUID` leaves `0x8000_0002..=0x8000_0004`, read only in `sys::win::cpu` (ADR 0010 amendment P5-CPUMAP N-1) and checked by `hw::cpu_name` (printable ASCII, padding trimmed). Untrusted and display only: never a `when` key, never matched on, never part of the fingerprint of a CPU pick (ADR 0015 amendment P5-CPUMAP N-1).
+
+Also next to them, also not part of the topology: the **structure facts** that name the blocks of the processor map (`sys::Topology::facts`, ADR 0010 amendment P5-CPUNAMES): the vendor (`CPUID` leaf 0, compared with `AuthenticAMD` and `GenuineIntel`), the display family (leaf 1), whether this is a virtual machine, Windows' dies (`GetLogicalProcessorInformationEx(RelationProcessorDie)`, asked explicitly: `RelationAll` left them out on the developer machine; an older build that refuses the relation gives none) and the level-2 caches with their masks (from the same `RelationAll` buffer). Both buffers go through `rerun_proto::cpu::parse::units`, the bounded record walker of the topology parser (the one function of `rerun-proto` that `rerun-launch` never calls). The hypervisor bit (`CPUID.1:ECX[31]`) alone does not mean a virtual machine: Windows with virtualization-based security (memory integrity) runs in Hyper-V's root partition on real hardware and sets it too. Only with the bit set are leaves `0x4000_0000` (vendor) and `0x4000_0003` (`EBX` bit 0, `CreatePartitions`, held only by the root partition) read: "Microsoft Hv" with `CreatePartitions` is the root partition (the topology is the machine's), any other answer a guest. Measured on the developer machine (CN-0, 2026-12-09, build 26300.10248): hypervisor bit set, "Microsoft Hv", highest leaf `0x4000_000C`, `EBX` of `0x4000_0003` = `0x002B_B9FF` (bit 0 set), so the root partition. A nested guest that runs Hyper-V itself also holds `CreatePartitions` and is taken as real hardware: its names describe the virtual processors its host gives it. Not read: `CPUID` `0x1A` and `0x8000_0026` (they describe only the processor the reading thread runs on; per logical processor they would need a pinned thread), `0x8000_001E` NodeId (the package on the developer machine, firmware-dependent), and `RelationProcessorModule` for any rule (meaning undocumented, a core on AMD; it is kept in the dump for research). Display only: no fact enters a rule, a pick, the layout fingerprint, a plan, a profile or a `when` key.
 
 The two must agree: same `(group, index)` as the active group masks, the same core partition, the same LLC partition (per group), the same efficiency class per thread. Any mismatch is an error naming the failed check, never a best-effort topology. CPU Sets with `RealTime` or `Allocated` are not available to a game and are left out; `Parked`, `SchedulingClass`, `AllocationTag` and `NumaNodeIndex` are ignored.
 
@@ -89,26 +91,26 @@ The result is one group, a mask within it, the CPU Set IDs of the same processor
 
 Rerun keeps no model list; every row below is handled by the rules above. The table records what each family looks like to the parser, so fixtures and tests can target the differences. "Unreleased" rows come from announcements and leaks and must be re-checked against a real dump before they are treated as fact.
 
-| Family | Status | What the parser sees | Notes |
-|---|---|---|---|
-| Intel Core 6th–11th gen | released | one `llc`, one efficiency class, SMT on most SKUs | fixture `i5-6600.json` (no SMT) |
-| Intel Core 12th–14th gen (Alder/Raptor Lake) | released | one `llc`, two classes, SMT on P-cores only | |
-| Core Ultra 100 (Meteor Lake, mobile) | released | three core types; LP-E on the SoC tile with their own `llc` (level 2) | |
-| Core Ultra 200S/HX (Arrow Lake, incl. 200K Plus) | released | two classes, no SMT, one `llc` | 200H/U add two LP-E cores |
-| Core Ultra 200V (Lunar Lake) | released | 4 P + 4 LP-E, no SMT; LP-E cluster outside the P-core ring | |
-| Core Ultra Series 3 (Panther Lake, mobile) | released (CES 2026) | 4P + 4LP-E or 4P + 8E + 4LP-E; LP-E use the same core design as the E-cores on a separate power island | **the efficiency class alone may not separate E from LP-E**; the `llc` must. Verify with a dump. |
-| Core Ultra 400 (Nova Lake-S, desktop) | unreleased (announced/leaked, H2 2026 or later) | up to 16P + 32E + 4LP-E on two compute tiles, each with its own large LLC | first Intel desktop part with several L3 groups |
-| Ryzen 1000/2000 (Zen, Zen+) | released | CCX of 4 cores with their own L3 | Zen+ is the oldest officially supported by Windows 11 |
-| Ryzen 3000 (Zen 2) | released | per CCD two CCX of 4 cores, 16 MB L3 each | |
-| Ryzen 5000/7000/9000 (Zen 3–5) | released | per CCD one group of 8 cores, 32 MB L3; Ryzen 9 has two | fixture `ryzen9-5950x` (real dump) |
-| X3D, one CCD (5800X3D, 7800X3D, 9800X3D) | released | one `llc` | |
-| X3D, two CCDs, V-Cache on one (7900X3D, 7950X3D, 9900X3D, 9950X3D) | released | two `llc`, unequal sizes | see pitfall on AMD's driver |
-| X3D, V-Cache on both CCDs (9950X3D2 Dual Edition) | released (April 2026) | two `llc`, equal sizes (96 MB each) | tie-break in step 3 |
-| Ryzen AI 300 (Strix Point) | released | Zen 5 and Zen 5c clusters with different L3 sizes | efficiency class to be verified |
-| Ryzen AI Max (Strix Halo) | released | two Zen 5 CCDs, like desktop Ryzen 9 | |
-| Zen 6 desktop/mobile | unreleased (late 2026 to 2027) | CCD with up to 12 cores and 48 MB L3, up to two CCDs; Zen 6c up to 16 per CCD | the reason group sizes are never assumed |
-| Threadripper, EPYC, Xeon | released | many `llc` groups, more than 64 threads, several processor groups | |
-| Windows on ARM (Snapdragon X) | out of scope for v1 | — | `tested_on: [arm64]` in the Topo format |
+| Family | Status | What the parser sees | Notes | Map names (P5-CPUNAMES) |
+|---|---|---|---|---|
+| Intel Core 6th–11th gen | released | one `llc`, one efficiency class, SMT on most SKUs | fixture `i5-6600.json` (no SMT) | shared L3 |
+| Intel Core 12th–14th gen (Alder/Raptor Lake) | released | one `llc`, two classes, SMT on P-cores only | | shared L3, E-core modules (4 E-cores per L2) |
+| Core Ultra 100 (Meteor Lake, mobile) | released | three core types; LP-E on the SoC tile with their own `llc` (level 2) | | shared L3, E-core modules, power-saving cores (L2, no L3) |
+| Core Ultra 200S/HX (Arrow Lake, incl. 200K Plus) | released | two classes, no SMT, one `llc` | 200H/U add two LP-E cores | shared L3, E-core modules |
+| Core Ultra 200V (Lunar Lake) | released | 4 P + 4 LP-E, no SMT; LP-E cluster outside the P-core ring | | shared L3, power-saving cores (L2, no L3) |
+| Core Ultra Series 3 (Panther Lake, mobile) | released (CES 2026) | 4P + 4LP-E or 4P + 8E + 4LP-E; LP-E use the same core design as the E-cores on a separate power island | **the efficiency class alone may not separate E from LP-E**; the `llc` must. Verify with a dump. | shared L3, E-core modules, power-saving cores |
+| Core Ultra 400 (Nova Lake-S, desktop) | unreleased (announced/leaked, H2 2026 or later) | up to 16P + 32E + 4LP-E on two compute tiles, each with its own large LLC | first Intel desktop part with several L3 groups | L3 group per tile (several L3s on top are neutral), E-core modules, power-saving cores |
+| Ryzen 1000/2000 (Zen, Zen+) | released | CCX of 4 cores with their own L3 | Zen+ is the oldest officially supported by Windows 11 | CCX n; CCD d above its CCXs once Windows' dies are measured to hold two L3s |
+| Ryzen 3000 (Zen 2) | released | per CCD two CCX of 4 cores, 16 MB L3 each | | CCX n; CCD d only where a Windows die holds two L3s (unmeasured: one die per CCD expected) |
+| Ryzen 5000/7000/9000 (Zen 3–5) | released | per CCD one group of 8 cores, 32 MB L3; Ryzen 9 has two | fixture `ryzen9-5950x` (real dump) | CCX n (each die holds one L3: no CCD level, user decision Q1 a); measured on the 5950X |
+| X3D, one CCD (5800X3D, 7800X3D, 9800X3D) | released | one `llc` | | CCX 0 |
+| X3D, two CCDs, V-Cache on one (7900X3D, 7950X3D, 9900X3D, 9950X3D) | released | two `llc`, unequal sizes | see pitfall on AMD's driver | CCX 0, CCX 1, "largest cache" on the V-Cache one |
+| X3D, V-Cache on both CCDs (9950X3D2 Dual Edition) | released (April 2026) | two `llc`, equal sizes (96 MB each) | tie-break in step 3 | CCX 0, CCX 1, no mark (equal) |
+| Ryzen AI 300 (Strix Point) | released | Zen 5 and Zen 5c clusters with different L3 sizes | efficiency class to be verified | CCX 0, CCX 1 (one die); compact cores get no name of their own yet |
+| Ryzen AI Max (Strix Halo) | released | two Zen 5 CCDs, like desktop Ryzen 9 | | CCX 0, CCX 1 |
+| Zen 6 desktop/mobile | unreleased (late 2026 to 2027) | CCD with up to 12 cores and 48 MB L3, up to two CCDs; Zen 6c up to 16 per CCD | the reason group sizes are never assumed | CCX n (verify with a dump) |
+| Threadripper, EPYC, Xeon | released | many `llc` groups, more than 64 threads, several processor groups | | AMD: CCX n (CCD d where a die holds two L3s, e.g. Bergamo-like parts); Xeon: shared L3 per group, several on top neutral |
+| Windows on ARM (Snapdragon X) | out of scope for v1 | — | `tested_on: [arm64]` in the Topo format | — |
 
 ## Pitfalls
 
@@ -125,9 +127,27 @@ Thread tiles grouped by topology: one row per L3 group or core type, SMT sibling
 
 **Your own pick (ADR 0033, ADR 0029 amendment P5-CPUMAP):** instead of a rule the user may name the logical processors of one group by hand, bound to this PC's processor layout. `rerun system --cpus` draws the map a pick is made on (`flow::cpu_map`): the layout fingerprint, per processor group its cache groups (level, size, "the largest cache" where the others are smaller, LP E-cores marked as power-saving cores) and their cores (P-, E- or LP E-core on a hybrid PC) with their logical processors, and on a group with indices of 32 or above that a 32-bit game uses 0 to 31 only. `rerun plan <app-id> --cpus [<group>:]<list> [--cpu-mode hard|soft]` takes those numbers (`2-15`, `0,2,4-7`, `1:0-63`) with the layout read now. The planner refuses a pick that cannot be bound: no readable topology, another layout, a group or index this PC lacks, an index of 32 or above for an x86 chain, every logical processor ("limits nothing"); LP E-cores are allowed and the readout notes them. The preview shows the selection here and that the pick holds only on this layout. Principle: a pick is the user's own choice for this machine, never Topo content and never mapped onto another layout; after any change of the processors it starts the game without it (`layout_changed`) and is made again. Example: `rerun plan 8140 --cpus 2-15 --dry-run`.
 
+## Names of the map's blocks (ADR 0010 amendment P5-CPUNAMES)
+
+The map (`rerun system --cpus`, the app's Advanced section) names every block with the word its vendor uses, derived from the structure measured on this PC by the pure `hw::cpu_names::names(topology, facts)`, never from a model list. The facts choose the vocabulary; the blocks, their sizes and borders always come from the topology. Where the structure does not settle a name, the block keeps a neutral one ("L3 group n"): honest rather than wrong.
+
+Basis, in this order: facts unreadable → neutral; a virtual machine (hypervisor present, not the Hyper-V root partition) → neutral, because its processors need not be the real ones; AMD from family `0x17` (Zen) → AMD; Intel → Intel; anything else (another vendor, AMD before Zen, no `CPUID`) → neutral. Then per processor group, with `top` the group's highest last-level cache level:
+
+| # | Basis | Condition | Name |
+|---|---|---|---|
+| R1 | AMD | block of level 3 | **CCX n** (AMD: the cores sharing one L3) |
+| R2 | AMD | Windows reports at least two dies with processors of the topology, every processor of the topology is in exactly one, every LLC lies in one die, the dies follow the cache order without coming back, **and** at least one die holds two or more L3s | additionally **CCD d** above its CCXs. Where each die holds exactly one L3 (Zen 3 to 5, Threadripper) Windows' "die" cannot be told from a CCX, so only "CCX n" (user decision Q1 a, 2026-12-09); a measured Zen 2 dump with a die over two L3s raises this case with an ADR line |
+| R3 | all | unequal sizes of the normal blocks of a group | the mark "largest cache" as before (no "V-Cache", user decision Q2 a) |
+| R4 | Intel | exactly one L3 on `top` in the group | **shared L3**; several (Nova Lake tiles, Xeon) → neutral L3 groups |
+| R5 | Intel, hybrid | the L2 facts are consistent (every thread of a core in the same L2, each processor in at most one, every L2 inside one LLC); an L2 holds two or more cores, all below the group's top efficiency class, in a block on `top` above level 2 | **E-core module m** inside its block, with its L2 size; inconsistent → no modules |
+| R6 | Intel | block of level 2 below a `top` of 3 | **power-saving cores** (L2, no L3) |
+| F | any | everything else | **L<level> group n** |
+
+Compact cores (Zen 5c, R7) get no name of their own until a dump shows Windows reports them in their own efficiency class; they stay "CCX n". Numbers are dense in Windows' order (`n` is the map's `llc` number, `d` and `m` count in order of first appearance), not physical positions: a Threadripper with disabled CCDs still counts 0, 1, 2, … The names are display only: every rule, pick, fingerprint, plan and profile path takes `CpuTopology` alone, and a test confirms the map's layout, blocks, cores and locks are the same with and without facts.
+
 ## Test fixtures
 
-`tests/fixtures/cpu/` (see its `README.md`). A real machine is stored **raw**: `<cpu>.raw.json` (format 1) holds the bytes of both calls as hex, next to it `<cpu>.json` is the expected parsed `CpuTopology`; a test parses the raw file and compares. Machines without a dump are parsed-only fixtures (`CpuTopology` JSON, validated). Parser edge cases are byte records built in the `rerun-proto` tests.
+`tests/fixtures/cpu/` (see its `README.md`). A real machine is stored **raw**: `<cpu>.raw.json` (format 1, or format 2 with the die and module buffers and the allowlisted `CPUID` words) holds the bytes of the calls as hex, next to it `<cpu>.json` is the expected parsed `CpuTopology`; a test parses the raw file and compares. Every fixture has a sidecar `facts/<cpu>.json` with its structure facts (test input, marked measured, datasheet or synthetic; a format-2 dump must give its sidecar exactly), and `names.golden` is the reviewed snapshot of the names of every fixture with its facts and as a guest, unreadable, without dies, with dies that split an L3 and with an L2 across two LLCs. Machines without a dump are parsed-only fixtures (`CpuTopology` JSON, validated). Parser edge cases are byte records built in the `rerun-proto` tests.
 
 Present: `ryzen9-5950x.raw.json` + `ryzen9-5950x.json` (2 CCD, 32 T, real dump, Windows 11 build 26300), and built from datasheets or announcements (the README lists the assumptions each one makes until a dump exists): `i5-6600.json`, `ryzen9-7950x3d.json`, `ryzen9-9950x3d2.json` (equal V-Cache, tie-break), `ryzen7-3700x.json` (Zen 2, two CCX per CCD), `ryzen-ai-9-hx370.json` (Zen 5 + Zen 5c), `i9-14900k.json`, `core-ultra-9-285k.json`, `core-ultra-7-155h.json` (LP-E), `core-ultra-7-258v.json` (Lunar Lake, LP-E), `core-ultra-x9-388h.json` (Panther Lake, E and LP-E in one class), `threadripper-7980x.json` (two groups of 64). Synthetic, until real hardware exists: `nova-lake-2tile.json` (two compute tiles), `zen6-12c.json` (12 cores per CCD), `ryzen9-5950x-smt-off.json` (the 5950X dump with SMT off: indices 0–15 still exist but mean 16 cores on both CCDs, the case a hand pick must not survive). `crates/rerun-core/tests/cpu_layout.rs` pins the layout fingerprint of every fixture; a changed value is a changed profile format.
 
@@ -137,3 +157,10 @@ Present: `ryzen9-5950x.raw.json` + `ryzen9-5950x.json` (2 CCD, 32 T, real dump, 
 - Nova Lake-S tiles and bLLC (leaks, unreleased): Tom's Hardware and TweakTown reports on the 52/44/28/24-core bLLC configurations.
 - Zen 2 CCX layout and Zen 6 CCD (12 cores, 48 MB L3, unreleased): Wccftech, "Zen 6 Olympic Ridge" core configurations.
 - 9950X3D2 Dual Edition (V-Cache on both CCDs, 96 MB L3 each, April 2026): StorageReview and HotHardware reviews.
+
+Sources of the names of the map's blocks (P5-CPUNAMES, 2026-12-09), vendors first:
+
+- CCX as the cores that share one L3, CCX and CCD per generation: AMD, Processor Programming Reference (PPR) for the Zen families (`0x17`, `0x19`, `0x1A`), core complex definition.
+- E-cores in modules of four sharing one L2; LP E-cores of Meteor Lake, Lunar Lake and Panther Lake outside the L3: Intel, 64 and IA-32 Architectures Optimization Reference Manual.
+- `RelationProcessorDie` and `RelationProcessorModule` exist, their meaning is not documented beyond the name: Microsoft Learn, `LOGICAL_PROCESSOR_RELATIONSHIP` enumeration (winnt.h).
+- Hypervisor vendor leaf `0x4000_0000` ("Microsoft Hv") and the partition privilege flags in `EBX` of `0x4000_0003` (`CreatePartitions` = bit 0, held by the root partition): Microsoft, Hypervisor Top Level Functional Specification (TLFS); matches the measurement on the developer machine above.

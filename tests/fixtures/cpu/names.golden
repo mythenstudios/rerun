@@ -1,0 +1,120 @@
+# Names of the processor map's blocks per fixture and facts (crates/rerun-core/src/hw/cpu_names/tests.rs).
+# fixture variant: basis | llc: name [in CCD d] [E-core modules]
+# variants: facts = tests/fixtures/cpu/facts/<fixture>.json; guest; unreadable; dies-null;
+# dies-split-l3 (the first L3's last processor in a die of its own); l2-across-llcs (an extra L2
+# over the first processor of every last-level cache); vendor variants on two fixtures; two
+# shapes built in the test (Zen 2 with two CCDs, Bergamo-like), whose dies hold two L3s.
+core-ultra-7-155h facts: intel | 0: shared L3 [E-core module 0: cores 6-9, L2 2 MiB] [E-core module 1: cores 10-13, L2 2 MiB] | 1: power-saving cores (L2, no L3)
+core-ultra-7-155h guest: neutral (virtual) | 0: L3 group 0 | 1: L2 group 1
+core-ultra-7-155h unreadable: neutral (unreadable) | 0: L3 group 0 | 1: L2 group 1
+core-ultra-7-155h dies-null: intel | 0: shared L3 [E-core module 0: cores 6-9, L2 2 MiB] [E-core module 1: cores 10-13, L2 2 MiB] | 1: power-saving cores (L2, no L3)
+core-ultra-7-155h dies-split-l3: intel | 0: shared L3 [E-core module 0: cores 6-9, L2 2 MiB] [E-core module 1: cores 10-13, L2 2 MiB] | 1: power-saving cores (L2, no L3)
+core-ultra-7-155h l2-across-llcs: intel | 0: shared L3 | 1: power-saving cores (L2, no L3)
+core-ultra-7-258v facts: intel | 0: shared L3 | 1: power-saving cores (L2, no L3)
+core-ultra-7-258v guest: neutral (virtual) | 0: L3 group 0 | 1: L2 group 1
+core-ultra-7-258v unreadable: neutral (unreadable) | 0: L3 group 0 | 1: L2 group 1
+core-ultra-7-258v dies-null: intel | 0: shared L3 | 1: power-saving cores (L2, no L3)
+core-ultra-7-258v dies-split-l3: intel | 0: shared L3 | 1: power-saving cores (L2, no L3)
+core-ultra-7-258v l2-across-llcs: intel | 0: shared L3 | 1: power-saving cores (L2, no L3)
+core-ultra-9-285k facts: intel | 0: shared L3 [E-core module 0: cores 8-11, L2 4 MiB] [E-core module 1: cores 12-15, L2 4 MiB] [E-core module 2: cores 16-19, L2 4 MiB] [E-core module 3: cores 20-23, L2 4 MiB]
+core-ultra-9-285k guest: neutral (virtual) | 0: L3 group 0
+core-ultra-9-285k unreadable: neutral (unreadable) | 0: L3 group 0
+core-ultra-9-285k dies-null: intel | 0: shared L3 [E-core module 0: cores 8-11, L2 4 MiB] [E-core module 1: cores 12-15, L2 4 MiB] [E-core module 2: cores 16-19, L2 4 MiB] [E-core module 3: cores 20-23, L2 4 MiB]
+core-ultra-9-285k dies-split-l3: intel | 0: shared L3 [E-core module 0: cores 8-11, L2 4 MiB] [E-core module 1: cores 12-15, L2 4 MiB] [E-core module 2: cores 16-19, L2 4 MiB] [E-core module 3: cores 20-23, L2 4 MiB]
+core-ultra-9-285k l2-across-llcs: intel | 0: shared L3
+core-ultra-x9-388h facts: intel | 0: shared L3 [E-core module 0: cores 4-7, L2 4 MiB] [E-core module 1: cores 8-11, L2 4 MiB] | 1: power-saving cores (L2, no L3)
+core-ultra-x9-388h guest: neutral (virtual) | 0: L3 group 0 | 1: L2 group 1
+core-ultra-x9-388h unreadable: neutral (unreadable) | 0: L3 group 0 | 1: L2 group 1
+core-ultra-x9-388h dies-null: intel | 0: shared L3 [E-core module 0: cores 4-7, L2 4 MiB] [E-core module 1: cores 8-11, L2 4 MiB] | 1: power-saving cores (L2, no L3)
+core-ultra-x9-388h dies-split-l3: intel | 0: shared L3 [E-core module 0: cores 4-7, L2 4 MiB] [E-core module 1: cores 8-11, L2 4 MiB] | 1: power-saving cores (L2, no L3)
+core-ultra-x9-388h l2-across-llcs: intel | 0: shared L3 | 1: power-saving cores (L2, no L3)
+i5-6600 facts: intel | 0: shared L3
+i5-6600 guest: neutral (virtual) | 0: L3 group 0
+i5-6600 unreadable: neutral (unreadable) | 0: L3 group 0
+i5-6600 dies-null: intel | 0: shared L3
+i5-6600 dies-split-l3: intel | 0: shared L3
+i5-6600 l2-across-llcs: intel | 0: shared L3
+i9-14900k facts: intel | 0: shared L3 [E-core module 0: cores 8-11, L2 4 MiB] [E-core module 1: cores 12-15, L2 4 MiB] [E-core module 2: cores 16-19, L2 4 MiB] [E-core module 3: cores 20-23, L2 4 MiB]
+i9-14900k guest: neutral (virtual) | 0: L3 group 0
+i9-14900k unreadable: neutral (unreadable) | 0: L3 group 0
+i9-14900k dies-null: intel | 0: shared L3 [E-core module 0: cores 8-11, L2 4 MiB] [E-core module 1: cores 12-15, L2 4 MiB] [E-core module 2: cores 16-19, L2 4 MiB] [E-core module 3: cores 20-23, L2 4 MiB]
+i9-14900k dies-split-l3: intel | 0: shared L3 [E-core module 0: cores 8-11, L2 4 MiB] [E-core module 1: cores 12-15, L2 4 MiB] [E-core module 2: cores 16-19, L2 4 MiB] [E-core module 3: cores 20-23, L2 4 MiB]
+i9-14900k l2-across-llcs: intel | 0: shared L3
+nova-lake-2tile facts: intel | 0: L3 group 0 [E-core module 0: cores 8-11, L2 4 MiB] [E-core module 1: cores 12-15, L2 4 MiB] [E-core module 2: cores 16-19, L2 4 MiB] [E-core module 3: cores 20-23, L2 4 MiB] | 1: L3 group 1 [E-core module 4: cores 32-35, L2 4 MiB] [E-core module 5: cores 36-39, L2 4 MiB] [E-core module 6: cores 40-43, L2 4 MiB] [E-core module 7: cores 44-47, L2 4 MiB] | 2: power-saving cores (L2, no L3)
+nova-lake-2tile guest: neutral (virtual) | 0: L3 group 0 | 1: L3 group 1 | 2: L2 group 2
+nova-lake-2tile unreadable: neutral (unreadable) | 0: L3 group 0 | 1: L3 group 1 | 2: L2 group 2
+nova-lake-2tile dies-null: intel | 0: L3 group 0 [E-core module 0: cores 8-11, L2 4 MiB] [E-core module 1: cores 12-15, L2 4 MiB] [E-core module 2: cores 16-19, L2 4 MiB] [E-core module 3: cores 20-23, L2 4 MiB] | 1: L3 group 1 [E-core module 4: cores 32-35, L2 4 MiB] [E-core module 5: cores 36-39, L2 4 MiB] [E-core module 6: cores 40-43, L2 4 MiB] [E-core module 7: cores 44-47, L2 4 MiB] | 2: power-saving cores (L2, no L3)
+nova-lake-2tile dies-split-l3: intel | 0: L3 group 0 [E-core module 0: cores 8-11, L2 4 MiB] [E-core module 1: cores 12-15, L2 4 MiB] [E-core module 2: cores 16-19, L2 4 MiB] [E-core module 3: cores 20-23, L2 4 MiB] | 1: L3 group 1 [E-core module 4: cores 32-35, L2 4 MiB] [E-core module 5: cores 36-39, L2 4 MiB] [E-core module 6: cores 40-43, L2 4 MiB] [E-core module 7: cores 44-47, L2 4 MiB] | 2: power-saving cores (L2, no L3)
+nova-lake-2tile l2-across-llcs: intel | 0: L3 group 0 | 1: L3 group 1 | 2: power-saving cores (L2, no L3)
+ryzen-ai-9-hx370 facts: amd | 0: CCX 0 | 1: CCX 1
+ryzen-ai-9-hx370 guest: neutral (virtual) | 0: L3 group 0 | 1: L3 group 1
+ryzen-ai-9-hx370 unreadable: neutral (unreadable) | 0: L3 group 0 | 1: L3 group 1
+ryzen-ai-9-hx370 dies-null: amd | 0: CCX 0 | 1: CCX 1
+ryzen-ai-9-hx370 dies-split-l3: amd | 0: CCX 0 | 1: CCX 1
+ryzen-ai-9-hx370 l2-across-llcs: amd | 0: CCX 0 | 1: CCX 1
+ryzen7-3700x facts: amd | 0: CCX 0 | 1: CCX 1
+ryzen7-3700x guest: neutral (virtual) | 0: L3 group 0 | 1: L3 group 1
+ryzen7-3700x unreadable: neutral (unreadable) | 0: L3 group 0 | 1: L3 group 1
+ryzen7-3700x dies-null: amd | 0: CCX 0 | 1: CCX 1
+ryzen7-3700x dies-split-l3: amd | 0: CCX 0 | 1: CCX 1
+ryzen7-3700x l2-across-llcs: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-5950x facts: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-5950x guest: neutral (virtual) | 0: L3 group 0 | 1: L3 group 1
+ryzen9-5950x unreadable: neutral (unreadable) | 0: L3 group 0 | 1: L3 group 1
+ryzen9-5950x dies-null: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-5950x dies-split-l3: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-5950x l2-across-llcs: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-5950x-smt-off facts: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-5950x-smt-off guest: neutral (virtual) | 0: L3 group 0 | 1: L3 group 1
+ryzen9-5950x-smt-off unreadable: neutral (unreadable) | 0: L3 group 0 | 1: L3 group 1
+ryzen9-5950x-smt-off dies-null: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-5950x-smt-off dies-split-l3: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-5950x-smt-off l2-across-llcs: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-7950x3d facts: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-7950x3d guest: neutral (virtual) | 0: L3 group 0 | 1: L3 group 1
+ryzen9-7950x3d unreadable: neutral (unreadable) | 0: L3 group 0 | 1: L3 group 1
+ryzen9-7950x3d dies-null: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-7950x3d dies-split-l3: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-7950x3d l2-across-llcs: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-9950x3d2 facts: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-9950x3d2 guest: neutral (virtual) | 0: L3 group 0 | 1: L3 group 1
+ryzen9-9950x3d2 unreadable: neutral (unreadable) | 0: L3 group 0 | 1: L3 group 1
+ryzen9-9950x3d2 dies-null: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-9950x3d2 dies-split-l3: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-9950x3d2 l2-across-llcs: amd | 0: CCX 0 | 1: CCX 1
+threadripper-7980x facts: amd | 0: CCX 0 | 1: CCX 1 | 2: CCX 2 | 3: CCX 3 | 4: CCX 4 | 5: CCX 5 | 6: CCX 6 | 7: CCX 7
+threadripper-7980x guest: neutral (virtual) | 0: L3 group 0 | 1: L3 group 1 | 2: L3 group 2 | 3: L3 group 3 | 4: L3 group 4 | 5: L3 group 5 | 6: L3 group 6 | 7: L3 group 7
+threadripper-7980x unreadable: neutral (unreadable) | 0: L3 group 0 | 1: L3 group 1 | 2: L3 group 2 | 3: L3 group 3 | 4: L3 group 4 | 5: L3 group 5 | 6: L3 group 6 | 7: L3 group 7
+threadripper-7980x dies-null: amd | 0: CCX 0 | 1: CCX 1 | 2: CCX 2 | 3: CCX 3 | 4: CCX 4 | 5: CCX 5 | 6: CCX 6 | 7: CCX 7
+threadripper-7980x dies-split-l3: amd | 0: CCX 0 | 1: CCX 1 | 2: CCX 2 | 3: CCX 3 | 4: CCX 4 | 5: CCX 5 | 6: CCX 6 | 7: CCX 7
+threadripper-7980x l2-across-llcs: amd | 0: CCX 0 | 1: CCX 1 | 2: CCX 2 | 3: CCX 3 | 4: CCX 4 | 5: CCX 5 | 6: CCX 6 | 7: CCX 7
+zen6-12c facts: amd | 0: CCX 0 | 1: CCX 1
+zen6-12c guest: neutral (virtual) | 0: L3 group 0 | 1: L3 group 1
+zen6-12c unreadable: neutral (unreadable) | 0: L3 group 0 | 1: L3 group 1
+zen6-12c dies-null: amd | 0: CCX 0 | 1: CCX 1
+zen6-12c dies-split-l3: amd | 0: CCX 0 | 1: CCX 1
+zen6-12c l2-across-llcs: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-5950x root: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-5950x other-vendor: neutral (no rule) | 0: L3 group 0 | 1: L3 group 1
+ryzen9-5950x amd-before-zen: neutral (no rule) | 0: L3 group 0 | 1: L3 group 1
+ryzen9-5950x amd-zen: amd | 0: CCX 0 | 1: CCX 1
+ryzen9-5950x intel: intel | 0: L3 group 0 | 1: L3 group 1
+ryzen9-5950x no-cpuid: neutral (no rule) | 0: L3 group 0 | 1: L3 group 1
+i9-14900k root: intel | 0: shared L3 [E-core module 0: cores 8-11, L2 4 MiB] [E-core module 1: cores 12-15, L2 4 MiB] [E-core module 2: cores 16-19, L2 4 MiB] [E-core module 3: cores 20-23, L2 4 MiB]
+i9-14900k other-vendor: neutral (no rule) | 0: L3 group 0
+i9-14900k amd-before-zen: neutral (no rule) | 0: L3 group 0
+i9-14900k amd-zen: amd | 0: CCX 0
+i9-14900k intel: intel | 0: shared L3 [E-core module 0: cores 8-11, L2 4 MiB] [E-core module 1: cores 12-15, L2 4 MiB] [E-core module 2: cores 16-19, L2 4 MiB] [E-core module 3: cores 20-23, L2 4 MiB]
+i9-14900k no-cpuid: neutral (no rule) | 0: L3 group 0
+built-zen2-2ccd facts: amd | 0: CCX 0 in CCD 0 | 1: CCX 1 in CCD 0 | 2: CCX 2 in CCD 1 | 3: CCX 3 in CCD 1
+built-zen2-2ccd guest: neutral (virtual) | 0: L3 group 0 | 1: L3 group 1 | 2: L3 group 2 | 3: L3 group 3
+built-zen2-2ccd unreadable: neutral (unreadable) | 0: L3 group 0 | 1: L3 group 1 | 2: L3 group 2 | 3: L3 group 3
+built-zen2-2ccd dies-null: amd | 0: CCX 0 | 1: CCX 1 | 2: CCX 2 | 3: CCX 3
+built-zen2-2ccd dies-split-l3: amd | 0: CCX 0 | 1: CCX 1 | 2: CCX 2 | 3: CCX 3
+built-zen2-2ccd l2-across-llcs: amd | 0: CCX 0 in CCD 0 | 1: CCX 1 in CCD 0 | 2: CCX 2 in CCD 1 | 3: CCX 3 in CCD 1
+built-bergamo-like facts: amd | 0: CCX 0 in CCD 0 | 1: CCX 1 in CCD 0 | 2: CCX 2 in CCD 1 | 3: CCX 3 in CCD 1 | 4: CCX 4 in CCD 2 | 5: CCX 5 in CCD 2 | 6: CCX 6 in CCD 3 | 7: CCX 7 in CCD 3
+built-bergamo-like guest: neutral (virtual) | 0: L3 group 0 | 1: L3 group 1 | 2: L3 group 2 | 3: L3 group 3 | 4: L3 group 4 | 5: L3 group 5 | 6: L3 group 6 | 7: L3 group 7
+built-bergamo-like unreadable: neutral (unreadable) | 0: L3 group 0 | 1: L3 group 1 | 2: L3 group 2 | 3: L3 group 3 | 4: L3 group 4 | 5: L3 group 5 | 6: L3 group 6 | 7: L3 group 7
+built-bergamo-like dies-null: amd | 0: CCX 0 | 1: CCX 1 | 2: CCX 2 | 3: CCX 3 | 4: CCX 4 | 5: CCX 5 | 6: CCX 6 | 7: CCX 7
+built-bergamo-like dies-split-l3: amd | 0: CCX 0 | 1: CCX 1 | 2: CCX 2 | 3: CCX 3 | 4: CCX 4 | 5: CCX 5 | 6: CCX 6 | 7: CCX 7
+built-bergamo-like l2-across-llcs: amd | 0: CCX 0 in CCD 0 | 1: CCX 1 in CCD 0 | 2: CCX 2 in CCD 1 | 3: CCX 3 in CCD 1 | 4: CCX 4 in CCD 2 | 5: CCX 5 in CCD 2 | 6: CCX 6 in CCD 3 | 7: CCX 7 in CCD 3

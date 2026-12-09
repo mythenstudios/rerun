@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "source": "synthetic",
+  "note": "The 5950X facts with SMT off (the first thread of each core): 2 dies equal to the two L3s, 512 KiB L2 per core; bare metal.",
+  "vendor": "amd",
+  "family": 25,
+  "virt": "bare_metal",
+  "dies": [
+    [{"group": 0, "mask": "00000000000000ff"}],
+    [{"group": 0, "mask": "000000000000ff00"}]
+  ],
+  "l2": [
+    {"cpus": [{"group": 0, "mask": "0000000000000001"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000000002"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000000004"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000000008"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000000010"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000000020"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000000040"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000000080"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000000100"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000000200"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000000400"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000000800"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000001000"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000002000"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000004000"}], "size": 524288},
+    {"cpus": [{"group": 0, "mask": "0000000000008000"}], "size": 524288}
+  ]
+}

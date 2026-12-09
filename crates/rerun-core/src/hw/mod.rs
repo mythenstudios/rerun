@@ -3,9 +3,11 @@
 //! against (phase 4), and what `rerun system` shows.
 //!
 //! - [`read`] builds a [`SystemProfile`] and never fails as a whole: GPU ([`gpu`]), CPU
-//!   (`sys::Topology`), the processor name ([`cpu_name`]) and OS ([`os`]) are read
-//!   independently, each a `Result`. The processor name is display only: no `when` key, no
-//!   accessor, never matched on (P5-CPUMAP N-1).
+//!   (`sys::Topology`), the processor name ([`cpu_name`]), the CPU structure facts and OS
+//!   ([`os`]) are read independently, each a `Result`. The processor name and the structure
+//!   facts are display only: no `when` key, no accessor, never matched on (P5-CPUMAP N-1, ADR
+//!   0010 amendment P5-CPUNAMES); [`cpu_names`] turns the facts into the names of the map's
+//!   blocks.
 //! - [`arch`]: the GPU architecture table that maps PCI IDs to an architecture.
 //! - The accessors turn the parts into facts; a fact that could not be read is `Unavailable`
 //!   (a condition on it is `Unknown`), a missing adapter `NoAdapter` and an unknown device
@@ -24,6 +26,7 @@ use crate::sys::{SysError, System};
 
 pub mod arch;
 pub mod cpu_name;
+pub mod cpu_names;
 pub mod gpu;
 pub mod os;
 pub mod sac;
@@ -45,6 +48,8 @@ pub enum ProfileSource {
     CpuTopology,
     /// The processor brand string (`sys::Topology::brand`).
     CpuName,
+    /// The CPU structure facts (`sys::Topology::facts`).
+    CpuFacts,
     /// `CurrentBuildNumber` in the registry.
     CurrentBuildNumber,
 }
@@ -55,6 +60,7 @@ impl fmt::Display for ProfileSource {
             Self::Gpu => "GPU",
             Self::CpuTopology => "CPU topology",
             Self::CpuName => "CPU name",
+            Self::CpuFacts => "CPU structure",
             Self::CurrentBuildNumber => "CurrentBuildNumber",
         })
     }
@@ -96,6 +102,9 @@ pub struct SystemProfile {
     /// and untrusted (escape it, ADR 0016). `Ok(None)`: the processor reports no brand string,
     /// or one that is empty after trimming; `Malformed`: one with a byte outside printable ASCII.
     pub cpu_name: Result<Option<String>, ProfileError>,
+    /// The CPU structure facts (ADR 0010 amendment P5-CPUNAMES): display only, the input of
+    /// [`cpu_names::names`]; no accessor, no fact, never a `when` key (ADR 0015).
+    pub cpu_facts: Result<crate::sys::CpuFacts, ProfileError>,
     /// Windows build.
     pub os: Result<OsBuild, ProfileError>,
     /// Smart App Control (P4-10): `laa_patch` is planned with a warning while it is not off
@@ -173,6 +182,10 @@ pub fn read(sys: &dyn System, table: Option<&GpuArchTable>) -> SystemProfile {
             .read()
             .map_err(|e| ProfileError::Sys(ProfileSource::CpuTopology, e)),
         cpu_name: read_cpu_name(sys),
+        cpu_facts: sys
+            .topology()
+            .facts()
+            .map_err(|e| ProfileError::Sys(ProfileSource::CpuFacts, e)),
         os: os::read(sys.registry()),
         sac: sac::read(sys.registry()),
         has_table: table.is_some(),

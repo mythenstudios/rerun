@@ -1034,3 +1034,220 @@ fn random_bytes_never_panic() {
         let _ = CpuTopology::from_windows(&a, &b);
     }
 }
+
+// ---------- units (display facts, ADR 0010 amendment P5-CPUNAMES) ----------
+
+use super::units::{Unit, UnitKind};
+
+/// A `PROCESSOR_RELATIONSHIP` record of `relationship` (core, die, module, package).
+fn proc_rec(relationship: u32, masks: &[(u16, u64)]) -> Vec<u8> {
+    let mut r = core_rec(0, masks);
+    put32(&mut r, l::INFO_RELATIONSHIP, relationship);
+    r
+}
+
+fn lps(masks: &[(u16, u64)]) -> Vec<(u16, u8)> {
+    let mut out: Vec<(u16, u8)> = masks
+        .iter()
+        .flat_map(|&(g, m)| {
+            (0..64u8)
+                .filter(move |i| m & 1 << i != 0)
+                .map(move |i| (g, i))
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+#[test]
+fn units_lists_cores_data_caches_and_last_level_caches() {
+    let u = units(&smt().info()).unwrap();
+    // Per core: the core and its L1 data cache (the instruction cache is skipped); then the two
+    // LLCs; the group record is skipped.
+    assert_eq!(u.len(), 4 * 2 + 2);
+    let cores: Vec<&Unit> = u.iter().filter(|x| x.kind == UnitKind::Core).collect();
+    assert_eq!(cores.len(), 4);
+    assert_eq!(cores[1].lps, [(0, 2), (0, 3)]);
+    assert_eq!((cores[1].level, cores[1].size), (0, 0));
+    let l1: Vec<&Unit> = u
+        .iter()
+        .filter(|x| x.kind == UnitKind::Cache && x.level == 1)
+        .collect();
+    assert_eq!(l1.len(), 4);
+    assert!(l1.iter().all(|c| c.size == 48 << 10));
+    let l3: Vec<&Unit> = u
+        .iter()
+        .filter(|x| x.kind == UnitKind::Cache && x.level == 3)
+        .collect();
+    assert_eq!(l3[0].lps, lps(&[(0, 0x0f)]));
+    assert_eq!(l3[1].lps, lps(&[(0, 0xf0)]));
+    assert_eq!(l3[1].size, u64::from(L3));
+}
+
+#[test]
+fn units_lists_dies_modules_and_packages_with_every_group() {
+    let buf = [
+        proc_rec(RELATION_PROCESSOR_DIE, &[(0, 0xffff)]),
+        proc_rec(RELATION_PROCESSOR_DIE, &[(0, 0xffff_0000), (1, 0x3)]),
+        proc_rec(RELATION_PROCESSOR_MODULE, &[(0, 0x3)]),
+        proc_rec(RELATION_PROCESSOR_PACKAGE, &[(0, u64::MAX), (1, 0x3)]),
+        // NUMA node (1) and an unknown relationship: skipped by size.
+        info_rec(1, 48),
+        info_rec(0x99, 24),
+        group_rec(&[u64::MAX, 0x3]),
+    ]
+    .concat();
+    let u = units(&buf).unwrap();
+    let kinds: Vec<UnitKind> = u.iter().map(|x| x.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            UnitKind::Die,
+            UnitKind::Die,
+            UnitKind::Module,
+            UnitKind::Package
+        ]
+    );
+    assert_eq!(u[1].lps, lps(&[(0, 0xffff_0000), (1, 0x3)]));
+    assert_eq!(u[3].lps.len(), 66);
+    // An empty buffer has no records.
+    assert_eq!(units(&[]), Ok(Vec::new()));
+}
+
+#[test]
+fn units_skips_instruction_and_trace_caches_and_counts_group_count_zero_as_one() {
+    let buf = [
+        cache_rec(1, 1, 32 << 10, 1, &[(0, 0x3)]), // CacheInstruction
+        cache_rec(1, 3, 32 << 10, 1, &[(0, 0x3)]), // CacheTrace
+        cache_rec(2, CACHE_UNIFIED, 1 << 20, 0, &[(0, 0x3)]),
+    ]
+    .concat();
+    assert_eq!(
+        units(&buf).unwrap(),
+        [Unit {
+            kind: UnitKind::Cache,
+            lps: vec![(0, 0), (0, 1)],
+            level: 2,
+            size: 1 << 20,
+        }]
+    );
+}
+
+#[test]
+fn units_refuses_what_from_windows_refuses() {
+    let die = proc_rec(RELATION_PROCESSOR_DIE, &[(0, 0xff)]);
+    // Truncated header and body.
+    assert!(matches!(
+        units(&die[..5]),
+        Err(TopologyError::Truncated { .. })
+    ));
+    assert!(matches!(
+        units(&die[..die.len() - 1]),
+        Err(TopologyError::Truncated { .. })
+    ));
+    // Size 0 and below the header.
+    let mut z = die.clone();
+    put32(&mut z, l::INFO_SIZE, 0);
+    assert!(matches!(units(&z), Err(TopologyError::ZeroSize { .. })));
+    let mut small = die.clone();
+    put32(&mut small, l::INFO_SIZE, 4);
+    assert!(matches!(
+        units(&small),
+        Err(TopologyError::RecordTooSmall { min: 8, .. })
+    ));
+    // Too small for its masks: GroupCount 2 with room for one.
+    let mut two = die.clone();
+    put16(&mut two, l::PROCESSOR_GROUP_COUNT, 2);
+    assert!(matches!(
+        units(&two),
+        Err(TopologyError::RecordTooSmall { .. })
+    ));
+    // Too small for the GroupCount field itself.
+    let short = info_rec(RELATION_PROCESSOR_DIE, l::PROCESSOR_GROUP_COUNT);
+    assert!(matches!(
+        units(&short),
+        Err(TopologyError::RecordTooSmall { .. })
+    ));
+    // GroupCount 0, cache level 0.
+    let mut none = die.clone();
+    put16(&mut none, l::PROCESSOR_GROUP_COUNT, 0);
+    assert!(matches!(
+        units(&none),
+        Err(TopologyError::BadField {
+            field: "Processor.GroupCount",
+            ..
+        })
+    ));
+    let level0 = cache_rec(0, CACHE_DATA, 1, 1, &[(0, 1)]);
+    assert!(matches!(
+        units(&level0),
+        Err(TopologyError::BadField {
+            field: "Cache.Level",
+            ..
+        })
+    ));
+    // A buffer over 1 MiB.
+    let big = vec![0; MAX_BUFFER + 1];
+    assert!(matches!(
+        units(&big),
+        Err(TopologyError::TooLarge { len, .. }) if len == MAX_BUFFER + 1
+    ));
+}
+
+#[test]
+fn a_unit_of_more_than_4096_processors_is_too_many() {
+    let full: Vec<(u16, u64)> = (0..64u16).map(|g| (g, u64::MAX)).collect();
+    assert_eq!(
+        units(&proc_rec(RELATION_PROCESSOR_DIE, &full)).unwrap()[0]
+            .lps
+            .len(),
+        4096
+    );
+    let more: Vec<(u16, u64)> = (0..65u16).map(|g| (g, u64::MAX)).collect();
+    assert!(matches!(
+        units(&proc_rec(RELATION_PROCESSOR_PACKAGE, &more)),
+        Err(TopologyError::TooManyCpus { .. })
+    ));
+}
+
+#[test]
+fn units_of_mutated_and_random_buffers_never_panic() {
+    let mut rng = Rng(0x5DEE_CE66_D1CE_4E5B);
+    let base = [
+        smt().info(),
+        proc_rec(RELATION_PROCESSOR_DIE, &[(0, 0x0f)]),
+        proc_rec(RELATION_PROCESSOR_MODULE, &[(0, 0x3), (1, 0x1)]),
+    ]
+    .concat();
+    let mut listed = 0;
+    for _ in 0..20_000 {
+        let mut b = base.clone();
+        for _ in 0..=rng.below(4) {
+            if b.is_empty() {
+                break;
+            }
+            match rng.below(3) {
+                0 => {
+                    let at = rng.below(b.len());
+                    b[at] = rng.byte();
+                }
+                1 => {
+                    let at = rng.below(b.len());
+                    b[at] = u8::try_from(rng.below(4)).unwrap();
+                }
+                _ => {
+                    let at = rng.below(b.len() + 1);
+                    b.truncate(at);
+                }
+            }
+        }
+        if let Ok(u) = units(&b) {
+            assert!(u.iter().all(|x| x.lps.len() <= MAX_LOGICAL_CPUS));
+            assert!(u.iter().all(|x| x.lps.windows(2).all(|w| w[0] < w[1])));
+            listed += 1;
+        }
+        let r: Vec<u8> = (0..rng.below(300)).map(|_| rng.byte()).collect();
+        let _ = units(&r);
+    }
+    assert!(listed > 0 && listed < 20_000, "listed {listed}");
+}

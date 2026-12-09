@@ -19,6 +19,10 @@
 //! densely in first-appearance order over the remaining processors sorted by
 //! `(group, index)`. `Parked`, `SchedulingClass`, `AllocationTag` and `NumaNodeIndex` are
 //! ignored.
+//!
+//! [`units`] lists the records of one buffer of any relation with the same bounds, for the
+//! display facts of the processor map (ADR 0010 amendment P5-CPUNAMES); `rerun-launch` never
+//! calls it.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -98,6 +102,9 @@ pub mod layout {
 
 use layout as l;
 
+pub mod units;
+pub use units::units;
+
 /// Largest buffer [`CpuTopology::from_windows`] accepts, and the cap of every FFI that
 /// fills one (`rerun-core::sys::win::cpu`): 1 MiB, about 32,000 CPU Set records.
 pub const MAX_BUFFER: usize = 1 << 20;
@@ -108,8 +115,16 @@ pub const CPU_SET_INFORMATION: u32 = 0;
 pub const RELATION_PROCESSOR_CORE: u32 = 0;
 /// `LOGICAL_PROCESSOR_RELATIONSHIP::RelationCache`.
 pub const RELATION_CACHE: u32 = 2;
+/// `LOGICAL_PROCESSOR_RELATIONSHIP::RelationProcessorPackage` ([`units`] only).
+pub const RELATION_PROCESSOR_PACKAGE: u32 = 3;
 /// `LOGICAL_PROCESSOR_RELATIONSHIP::RelationGroup`.
 pub const RELATION_GROUP: u32 = 4;
+/// `LOGICAL_PROCESSOR_RELATIONSHIP::RelationProcessorDie` ([`units`] only; asked explicitly,
+/// display facts, ADR 0010 amendment P5-CPUNAMES).
+pub const RELATION_PROCESSOR_DIE: u32 = 5;
+/// `LOGICAL_PROCESSOR_RELATIONSHIP::RelationProcessorModule` ([`units`] only; the dump, no rule
+/// reads it).
+pub const RELATION_PROCESSOR_MODULE: u32 = 7;
 /// `PROCESSOR_CACHE_TYPE::CacheUnified`.
 pub const CACHE_UNIFIED: u32 = 0;
 /// `PROCESSOR_CACHE_TYPE::CacheData`.

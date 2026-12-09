@@ -102,7 +102,7 @@ impl Gpu for NoGpu {
     }
 }
 
-/// No CPU topology and no brand string: `Unsupported`.
+/// No CPU topology, no brand string and no structure facts: `Unsupported`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoTopology;
 
@@ -112,6 +112,9 @@ impl Topology for NoTopology {
     }
     fn brand(&self) -> SysResult<Option<[u8; 48]>> {
         Err(refused("CPU brand string"))
+    }
+    fn facts(&self) -> SysResult<super::CpuFacts> {
+        Err(refused("CPU structure"))
     }
 }
 
