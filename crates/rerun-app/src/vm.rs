@@ -27,6 +27,7 @@ mod download;
 mod history;
 mod open;
 mod options;
+mod pickmap;
 mod problems;
 mod store;
 mod write;
@@ -37,6 +38,7 @@ pub use download::*;
 pub use history::*;
 pub use open::*;
 pub use options::*;
+pub use pickmap::*;
 pub use problems::*;
 pub use store::*;
 pub use write::*;
@@ -737,6 +739,7 @@ fn base(app_id: u32, title: Shown<'static>, hero: HeroVm, lang: Lang) -> GameVm 
             view: None,
             own: None,
             lang,
+            topology: None,
         }),
         applied: Vec::new(),
         aside: Vec::new(),
@@ -1050,6 +1053,7 @@ fn matched(
         view: Some(m.advanced.clone()),
         own: None,
         lang,
+        topology: None,
     });
     g.topo = Some(topo.id.to_string());
     g

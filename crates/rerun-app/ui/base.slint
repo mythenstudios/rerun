@@ -309,10 +309,72 @@ export struct AdvSwitchData {
     note: PartsData,
 }
 
+// The map of the processors (ADR 0033, slice K-3): a button, one logical processor, a core with its
+// threads, a cache group with its cores, the whole map. Every processor has its accessible name;
+// `pos` is its place in reading order and `left`, `right`, `up`, `down` the places the arrow
+// keys lead to (-1: none), all worked out by the view model.
+export struct MapActionData {
+    label: string,
+    name: string,
+    enabled: bool,
+}
+
+export struct MapThreadData {
+    pos: int,
+    label: string,
+    name: string,
+    desc: string,
+    selected: bool,
+    enabled: bool,
+    locked: bool,
+    value: int,
+    left: int,
+    right: int,
+    up: int,
+    down: int,
+}
+
+export struct MapCoreData {
+    title: string,
+    kind: string,
+    threads: [MapThreadData],
+}
+
+export struct MapBlockData {
+    group-title: string,
+    title: string,
+    tag: string,
+    only: MapActionData,
+    only-value: int,
+    cores: [MapCoreData],
+}
+
+export struct MapData {
+    heading: string,
+    intro: string,
+    name: string,
+    legend: string,
+    notes: string,
+    actions-label: string,
+    all: MapActionData,
+    none: MapActionData,
+    one-per-core: MapActionData,
+    has-only-p: bool,
+    only-p: MapActionData,
+    from-rule: MapActionData,
+    blocks: [MapBlockData],
+    tab-stop: int,
+    first: int,
+    last: int,
+}
+
 // What the window sends back, `edit(field, value)`: 0 thread limit down, 1 thread limit up,
 // 2 SMT (0/1), 3 one cache group (0/1), 4 prefer, 5 leave out first, 6 mode, 7 method,
 // 8 priority (the position of the choice), 9 a flag (its position), 10 the program Steam starts,
-// 11 the main program of a game without a Topo, 12 take the program Steam started last time.
+// 11 the main program of a game without a Topo, 12 take the program Steam started last time,
+// 13 the rule or the own pick (0/1), 14 a processor of the map (`value` of the thread),
+// 15 all, 16 none, 17 only one cache group (`only-value`), 18 one thread per core, 19 only the
+// performance cores, 20 start from the rule.
 export struct AdvancedData {
     available: bool,
     name: string,
@@ -321,6 +383,10 @@ export struct AdvancedData {
     active: string,
     unavailable: string,
     cpu-heading: string,
+    pick-mode: bool,
+    cpu-mode: AdvGroupData,
+    has-map: bool,
+    map: MapData,
     has-launch-note: bool,
     launch-note: PartsData,
     threads-label: string,

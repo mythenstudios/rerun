@@ -7,10 +7,16 @@
 //! The section is updated in place (rows of the models are set, never replaced), so the control
 //! the user is on keeps the keyboard focus while the form redraws.
 
-use super::generated::{AdvChoiceData, AdvGroupData, AdvSwitchData, AdvancedData};
+use super::generated::{
+    AdvChoiceData, AdvGroupData, AdvSwitchData, AdvancedData, MapActionData, MapBlockData,
+    MapCoreData, MapData, MapThreadData,
+};
 use super::write::parts;
 use super::*;
-use crate::vm::{AdvancedRender, Field, GroupRender, ReadoutVm, SwitchRender};
+use crate::vm::{
+    ActionRender, AdvancedRender, CoreRender, Field, GroupRender, MapRender, ReadoutVm,
+    SwitchRender, ThreadRender,
+};
 use rerun_core::prim::CpuRuleSpec;
 
 fn switch(r: &SwitchRender) -> AdvSwitchData {
@@ -60,6 +66,87 @@ fn group(old: &AdvGroupData, r: &GroupRender) -> AdvGroupData {
     }
 }
 
+fn action(a: &ActionRender) -> MapActionData {
+    MapActionData {
+        label: s(&a.label),
+        name: s(&a.name),
+        enabled: a.enabled,
+    }
+}
+
+fn thread(t: &ThreadRender) -> MapThreadData {
+    MapThreadData {
+        pos: t.pos,
+        label: s(&t.label),
+        name: s(&t.name),
+        desc: s(&t.desc),
+        selected: t.selected,
+        enabled: t.enabled,
+        locked: t.locked,
+        value: t.value,
+        left: t.nav[0],
+        right: t.nav[1],
+        up: t.nav[2],
+        down: t.nav[3],
+    }
+}
+
+fn cores(old: &ModelRc<MapCoreData>, r: &[CoreRender]) -> ModelRc<MapCoreData> {
+    let new = r
+        .iter()
+        .enumerate()
+        .map(|(i, c)| MapCoreData {
+            title: s(&c.title),
+            kind: s(&c.kind),
+            // The threads' model is kept when the core is (a click changes one row in place).
+            threads: sync_rows(
+                &old.row_data(i).map(|o| o.threads).unwrap_or_default(),
+                c.threads.iter().map(thread).collect(),
+            ),
+        })
+        .collect();
+    sync_rows(old, new)
+}
+
+/// The map as the window shows it: the models of `old` are kept at every level, so the processor
+/// the user is on keeps the keyboard focus while the map redraws.
+fn map(old: &MapData, r: &MapRender) -> MapData {
+    let blocks = r
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| MapBlockData {
+            group_title: b.group_title.as_deref().map(s).unwrap_or_default(),
+            title: s(&b.title),
+            tag: b.tag.as_deref().map(s).unwrap_or_default(),
+            only: action(&b.only),
+            only_value: b.only_value,
+            cores: cores(
+                &old.blocks.row_data(i).map(|o| o.cores).unwrap_or_default(),
+                &b.cores,
+            ),
+        })
+        .collect();
+    MapData {
+        heading: s(&r.heading),
+        intro: s(&r.intro),
+        name: r.name.as_deref().map(s).unwrap_or_default(),
+        legend: r.legend.as_deref().map(s).unwrap_or_default(),
+        notes: s(r.notes.join(" ")),
+        actions_label: s(&r.actions_label),
+        all: action(&r.all),
+        none: action(&r.none),
+        one_per_core: action(&r.one_per_core),
+        has_only_p: r.only_p.is_some(),
+        only_p: r.only_p.as_ref().map(action).unwrap_or_default(),
+        from_rule: action(&r.from_rule),
+        blocks: sync_rows(&old.blocks, blocks),
+        tab_stop: r.tab_stop,
+        first: r.first,
+        last: r.last,
+    }
+}
+
 /// The section as the window shows it: `old` is the data it has (its models are kept),
 /// `readout` what the rule selects on this PC (or a local word), `undo_card` the card of the
 /// change a cleared form would mean taking back (-1: none).
@@ -78,6 +165,10 @@ pub(super) fn data(
         active: r.active.as_deref().map(s).unwrap_or_default(),
         unavailable: r.unavailable.as_deref().map(s).unwrap_or_default(),
         cpu_heading: s(&r.cpu_heading),
+        pick_mode: r.pick_mode,
+        cpu_mode: group(&old.cpu_mode, &r.cpu_mode),
+        has_map: r.map.is_some(),
+        map: r.map.as_ref().map(|m| map(&old.map, m)).unwrap_or_default(),
         has_launch_note: r.launch_note.is_some(),
         launch_note: r.launch_note.as_ref().map(parts).unwrap_or_default(),
         threads_label: s(&r.threads.label),

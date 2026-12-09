@@ -7,7 +7,7 @@ use std::str::FromStr;
 use rerun_core::exec::launch_result::{AppliedCpu, Ended, Mode, Priority, SkipReason, Start};
 use rerun_core::journal::TxnId;
 
-use super::{Lang, Msg, Sym, t};
+use super::{KindWord, Lang, Msg, Sym, t};
 
 /// Every message once (count messages with 1 and with 3, where the plural differs); checked
 /// against [`ordinal`] by [`every_ordinal_is_listed`].
@@ -1106,11 +1106,74 @@ fn every() -> Vec<Msg> {
         AdvOwnMore { shown: 16, n: 40 },
         AdvReadPickStale,
         AdvSumPick { n: 14 },
+        AdvCpuMode,
+        AdvCpuModeRule,
+        AdvCpuModePick,
+        AdvPickNoTopology,
+        MapHeading,
+        MapIntro,
+        MapGroup { n: 1 },
+        MapBlock {
+            n: 1,
+            level: 3,
+            size: 32 << 20,
+        },
+        MapLargest,
+        MapLowPower,
+        MapCore { n: 3 },
+        MapKindShort {
+            kind: KindWord::Performance,
+        },
+        MapKindShort {
+            kind: KindWord::Efficient,
+        },
+        MapKindShort {
+            kind: KindWord::LowPower,
+        },
+        MapKindName {
+            kind: KindWord::Plain,
+        },
+        MapKindName {
+            kind: KindWord::Performance,
+        },
+        MapKindName {
+            kind: KindWord::Efficient,
+        },
+        MapKindName {
+            kind: KindWord::LowPower,
+        },
+        MapLegend,
+        MapThreadName {
+            core: 3,
+            thread: 2,
+            index: 7,
+            kind: KindWord::Plain,
+            selected: false,
+        },
+        MapThreadName {
+            core: 3,
+            thread: 2,
+            index: 7,
+            kind: KindWord::Performance,
+            selected: true,
+        },
+        MapLockGroup,
+        MapActions,
+        MapAll,
+        MapNone,
+        MapOnlyBlock,
+        MapOnePerCore,
+        MapOnlyP,
+        MapFromRule,
+        AdvReadPickNone,
+        AdvReadPickLow { n: 1 },
+        AdvReadPickLow { n: 4 },
+        AdvErrPickAll,
     ]
 }
 
 /// The number of messages: one more than the highest [`ordinal`].
-const COUNT: usize = 812;
+const COUNT: usize = 838;
 
 /// A message's position in the enum. The `match` is exhaustive: a new variant does not compile
 /// without an ordinal here, and [`every_ordinal_is_listed`] fails until [`every`] lists it.
@@ -1930,6 +1993,32 @@ fn ordinal(m: Msg) -> usize {
         AdvOwnMore { .. } => 809,
         AdvReadPickStale => 810,
         AdvSumPick { .. } => 811,
+        AdvCpuMode => 812,
+        AdvCpuModeRule => 813,
+        AdvCpuModePick => 814,
+        AdvPickNoTopology => 815,
+        MapHeading => 816,
+        MapIntro => 817,
+        MapGroup { .. } => 818,
+        MapBlock { .. } => 819,
+        MapLargest => 820,
+        MapLowPower => 821,
+        MapCore { .. } => 822,
+        MapKindShort { .. } => 823,
+        MapKindName { .. } => 824,
+        MapLegend => 825,
+        MapThreadName { .. } => 826,
+        MapLockGroup => 827,
+        MapActions => 828,
+        MapAll => 829,
+        MapNone => 830,
+        MapOnlyBlock => 831,
+        MapOnePerCore => 832,
+        MapOnlyP => 833,
+        MapFromRule => 834,
+        AdvReadPickNone => 835,
+        AdvReadPickLow { .. } => 836,
+        AdvErrPickAll => 837,
     }
 }
 
@@ -1965,7 +2054,7 @@ fn every_ordinal_is_listed() {
     let missing: Vec<usize> = (0..COUNT).filter(|i| !seen[*i]).collect();
     assert!(missing.is_empty(), "ordinals not in every(): {missing:?}");
     // COUNT is right: the last variant has the highest ordinal.
-    assert_eq!(ordinal(Msg::AdvSumPick { n: 2 }), COUNT - 1);
+    assert_eq!(ordinal(Msg::AdvErrPickAll), COUNT - 1);
 }
 
 #[test]
@@ -2102,6 +2191,7 @@ fn every_status_glyph_is_one_character() {
 /// Messages whose German text is the English text on purpose: proper names, product terms,
 /// units and codes (the variant name, without parameters).
 const SAME_IN_GERMAN: &[&str] = &[
+    "MapKindShort",
     "AppName",
     "ByMythen",
     "NavSystem",

@@ -30,7 +30,7 @@ use crate::prim::{GameRef, PlanCtx};
 use crate::topo::{self, Candidates, EngineError};
 use rerun_proto::launch::{LaunchResult, Outcome, SkipReason};
 
-use super::advanced::{Bitness, topology_facts};
+use super::advanced::{Bitness, pick_is_stale, shown_name, topology_facts};
 use super::write::{PlanRefusal, Planned};
 use super::{Found, GameRefusal, Guarded, Lookup, cpu_topology, with_game, with_topo};
 
@@ -83,6 +83,11 @@ pub struct CandidatesView {
     pub steps: Vec<u16>,
     /// The PC has more than one efficiency class.
     pub hybrid: bool,
+    /// The processor name of this PC (see [`super::AdvancedView::cpu_name`]).
+    pub cpu_name: Option<String>,
+    /// The live hand pick was made on another layout (see
+    /// [`super::AdvancedView::live_pick_stale`]).
+    pub live_pick_stale: bool,
 }
 
 impl CandidatesView {
@@ -183,6 +188,7 @@ pub fn candidates(g: &Guarded<'_>, app_id: u32) -> Result<CandidatesView, GameRe
     let profile = state.and_then(|s| s.profile.as_ref());
     let cpu = cpu_topology(g).ok();
     let (logical, steps, hybrid) = topology_facts(cpu.as_ref());
+    let live_pick_stale = pick_is_stale(state.and_then(|s| s.manual.as_ref()), cpu.as_ref());
     Ok(CandidatesView {
         candidates,
         steam_start,
@@ -199,7 +205,16 @@ pub fn candidates(g: &Guarded<'_>, app_id: u32) -> Result<CandidatesView, GameRe
         logical,
         steps,
         hybrid,
+        cpu_name: shown_name(cpu_name(g).as_deref()),
+        live_pick_stale,
     })
+}
+
+/// The processor name of this PC, read the way the system profile reads it (the brand string,
+/// parsed); `None` when it cannot be read or the processor reports none.
+fn cpu_name(g: &Guarded<'_>) -> Option<String> {
+    let raw = g.env().sys.topology().brand().ok()??;
+    crate::hw::cpu_name::parse(&raw).ok()?
 }
 
 /// What [`plan_own`] planned on a game without a matched Topo.

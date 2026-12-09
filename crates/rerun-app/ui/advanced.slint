@@ -6,6 +6,7 @@
 
 import { Pressable, Button, Card, Muted, PartsLine, RadioChoice } from "base.slint";
 import { AdvancedData, AdvGroupData, AdvSwitchData, Theme, Modal } from "base.slint";
+import { CpuMap } from "cpu_map.slint";
 
 // The button that opens and closes the section: its name is "Advanced", the full heading its
 // description; the state is the expanded flag. An expandable node offers UI Automation the
@@ -307,8 +308,24 @@ export component AdvancedSection inherits VerticalLayout {
                     }
                 }
             }
-            // The thread limit: a value between two buttons, each named.
-            HorizontalLayout {
+            // The CPU limit is the rule or the user's own pick of processors (ADR 0033).
+            Group {
+                g: root.data.cpu-mode;
+                horizontal: true;
+                chosen(i) => {
+                    root.edit(13, i);
+                }
+            }
+
+            // The user's own pick: the map of this PC's processors with its quick picks.
+            if root.data.has-map: CpuMap {
+                m: root.data.map;
+                edit(f, v) => {
+                    root.edit(f, v);
+                }
+            }
+            // The rule's fields: the thread limit, a value between two buttons, each named.
+            if !root.data.pick-mode: HorizontalLayout {
                 spacing: Theme.s3;
                 accessible-role: groupbox;
                 accessible-label: root.data.threads-label;
@@ -359,28 +376,28 @@ export component AdvancedSection inherits VerticalLayout {
                 }
             }
 
-            Switch {
+            if !root.data.pick-mode: Switch {
                 s: root.data.smt;
                 toggled(on) => {
                     root.edit(2, on ? 1 : 0);
                 }
             }
 
-            Switch {
+            if !root.data.pick-mode: Switch {
                 s: root.data.l3;
                 toggled(on) => {
                     root.edit(3, on ? 1 : 0);
                 }
             }
 
-            if root.data.has-prefer: Group {
+            if root.data.has-prefer && !root.data.pick-mode: Group {
                 g: root.data.prefer;
                 horizontal: true;
                 chosen(i) => {
                     root.edit(4, i);
                 }
             }
-            Group {
+            if !root.data.pick-mode: Group {
                 g: root.data.exclude;
                 chosen(i) => {
                     root.edit(5, i);
@@ -401,6 +418,8 @@ export component AdvancedSection inherits VerticalLayout {
                 accessible-role: AccessibleRole.text;
                 accessible-label: root.data.read-title;
                 accessible-description: root.data.readout + root.data.readout-note;
+                // The readout changes with every click on the map: a screen reader says it.
+                accessible-live-region: AccessibleLiveness.polite;
                 Rectangle {
                     x: 0;
                     width: Theme.hair * 2;

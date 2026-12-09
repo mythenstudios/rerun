@@ -1,0 +1,394 @@
+// The map of the processors (ADR 0033, docs/07-ui.md "Advanced", slice K-3): one block per cache
+// group, the cores as tiles with their threads as toggles, in a grid of eight cores per row.
+// Only pictures of the view model (`vm::pickmap`): which processor is picked, locked, where the
+// arrow keys lead and every accessible name are its. The kinds of core are told apart by their
+// label (P, E, LP) and a picked processor by a filled tile, never by colour alone; the edge is
+// drawn in Windows' high contrast.
+//
+// Keyboard: Tab enters the map at one processor (a roving tab stop), the arrow keys, Home and
+// End move between the processors that can be used, Space and Enter pick or clear one. Every
+// processor is a check box in the accessibility tree with its name, its state and, when it is
+// locked, the reason.
+
+import { Button, Muted } from "base.slint";
+import { Theme, Modal, Reveal } from "base.slint";
+import { MapData, MapBlockData, MapCoreData, MapThreadData, MapActionData } from "base.slint";
+
+// One logical processor: a toggle that is also a stop of the roving focus.
+component ThreadToggle inherits FocusScope {
+    in property <MapThreadData> t;
+    in property <int> tab-stop;
+    in property <int> first;
+    in property <int> last;
+    // The processor the focus is on or was last on (-1: none yet): the one Tab leads to.
+    in-out property <int> active: -1;
+    // The last interaction was the keyboard: a processor the arrow keys led to has the ring.
+    in-out property <bool> keys;
+    out property <bool> kb-focus;
+    callback toggled();
+    focus-on-tab-navigation: (root.active >= 0 ? root.active : root.tab-stop) == root.t.pos;
+    enabled: root.t.enabled && !Modal.open;
+    // 20 by 28: eight cores of two threads fit a card of the narrowest window.
+    min-width: Theme.s4 + Theme.s1;
+    min-height: Theme.s5 + Theme.s1;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: root.t.selected;
+    accessible-label: root.t.name;
+    accessible-description: root.t.desc;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.toggled();
+        }
+    }
+    // The arrow keys set `active`, the processor it names takes the focus.
+    changed active => {
+        if (root.active == root.t.pos && !root.has-focus && root.enabled) {
+            root.focus();
+        }
+    }
+    focus-gained(reason) => {
+        root.kb-focus = reason == FocusReason.tab-navigation || root.keys;
+        root.active = root.t.pos;
+        Reveal.request(self.absolute-position.y, self.height);
+    }
+    focus-lost(reason) => {
+        root.kb-focus = false;
+    }
+    key-pressed(e) => {
+        if (!root.enabled) {
+            return reject;
+        }
+        if (e.text == Key.LeftArrow) {
+            root.keys = true;
+            if (root.t.left >= 0) {
+                root.active = root.t.left;
+            }
+            return accept;
+        }
+        if (e.text == Key.RightArrow) {
+            root.keys = true;
+            if (root.t.right >= 0) {
+                root.active = root.t.right;
+            }
+            return accept;
+        }
+        if (e.text == Key.UpArrow) {
+            root.keys = true;
+            if (root.t.up >= 0) {
+                root.active = root.t.up;
+            }
+            return accept;
+        }
+        if (e.text == Key.DownArrow) {
+            root.keys = true;
+            if (root.t.down >= 0) {
+                root.active = root.t.down;
+            }
+            return accept;
+        }
+        if (e.text == Key.Home) {
+            root.keys = true;
+            if (root.first >= 0) {
+                root.active = root.first;
+            }
+            return accept;
+        }
+        if (e.text == Key.End) {
+            root.keys = true;
+            if (root.last >= 0) {
+                root.active = root.last;
+            }
+            return accept;
+        }
+        if (e.text == " " || e.text == Key.Return) {
+            root.keys = true;
+            root.toggled();
+            return accept;
+        }
+        reject
+    }
+    Rectangle {
+        // A picked processor is a filled tile, a free one a hollow one, a locked one has no edge
+        // and a line through it: the state does not rest on colour.
+        background: root.t.selected ? Theme.strong : !root.t.enabled ? Theme.bg : ta.has-hover ? Theme.raised4 : Theme.raised2;
+        border-width: root.t.locked ? 0px : max(Theme.hair, Theme.edge);
+        border-color: root.t.selected ? Theme.strong : Theme.line-strong;
+        border-radius: Theme.radius-s;
+    }
+
+    Text {
+        text: root.t.label;
+        color: root.t.selected ? Theme.on-strong : root.t.enabled ? Theme.text : Theme.faint;
+        font-family: Theme.font-mono;
+        font-size: Theme.fs-s;
+        font-weight: root.t.selected ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    if root.t.locked: Rectangle {
+        y: parent.height / 2;
+        height: Theme.hair;
+        background: Theme.faint;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.keys = false;
+            root.focus();
+            root.toggled();
+        }
+    }
+
+    Rectangle {
+        x: -Theme.hair * 2;
+        y: -Theme.hair * 2;
+        width: root.width + Theme.hair * 4;
+        height: root.height + Theme.hair * 4;
+        border-width: root.kb-focus ? 2 * Theme.hair : 0px;
+        border-color: Theme.strong;
+        border-radius: Theme.radius-s;
+    }
+}
+
+// One core: its number and kind, its threads side by side.
+component CoreTile inherits Rectangle {
+    in property <MapCoreData> c;
+    in property <int> tab-stop;
+    in property <int> first;
+    in property <int> last;
+    in-out property <int> active: -1;
+    in-out property <bool> keys;
+    callback toggled(int);
+    background: Theme.raised3;
+    border-width: Theme.edge;
+    border-color: Theme.line;
+    border-radius: Theme.radius-s;
+    accessible-role: groupbox;
+    accessible-label: root.c.title;
+    VerticalLayout {
+        padding: Theme.s1;
+        spacing: Theme.s1;
+        HorizontalLayout {
+            spacing: Theme.s1;
+            Text {
+                text: root.c.title;
+                color: Theme.muted;
+                font-size: Theme.fs-xs;
+                overflow: elide;
+                accessible-role: none;
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            Text {
+                text: root.c.kind;
+                color: Theme.strong;
+                font-family: Theme.font-mono;
+                font-size: Theme.fs-xs;
+                font-weight: 600;
+                accessible-role: none;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.hair * 2;
+            for t in root.c.threads: ThreadToggle {
+                t: t;
+                tab-stop: root.tab-stop;
+                first: root.first;
+                last: root.last;
+                active <=> root.active;
+                keys <=> root.keys;
+                toggled => {
+                    root.toggled(t.value);
+                }
+            }
+        }
+    }
+}
+
+// What a quick pick says: a button, named.
+component QuickPick inherits Button {
+    in property <MapActionData> a;
+    text: root.a.label;
+    accessible-label: root.a.name;
+    enabled: root.a.enabled && !Modal.open;
+}
+
+export component CpuMap inherits VerticalLayout {
+    in property <MapData> m;
+    // The field and the value, as `AdvancedSection.edit`.
+    callback edit(int, int);
+    // The processor that has the roving focus (-1: none yet).
+    in-out property <int> active: -1;
+    in-out property <bool> keys;
+    spacing: Theme.s3;
+    accessible-role: groupbox;
+    accessible-label: root.m.heading;
+    Text {
+        text: root.m.heading;
+        color: Theme.strong;
+        font-size: Theme.fs-m;
+        font-weight: 600;
+        accessible-role: none;
+    }
+
+    // The processor's name, its own element (it is the processor's own word, untrusted).
+    if root.m.name != "": Text {
+        text: root.m.name;
+        color: Theme.strong;
+        font-family: Theme.font-mono;
+        font-size: Theme.fs-m;
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-label: root.m.name;
+    }
+    Muted {
+        text: root.m.intro;
+    }
+
+    VerticalLayout {
+        spacing: Theme.s1;
+        accessible-role: groupbox;
+        accessible-label: root.m.actions-label;
+        Text {
+            text: root.m.actions-label;
+            color: Theme.muted;
+            font-size: Theme.fs-s;
+            accessible-role: none;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.s2;
+            QuickPick {
+                a: root.m.all;
+                activated => {
+                    root.edit(15, 0);
+                }
+            }
+
+            QuickPick {
+                a: root.m.none;
+                activated => {
+                    root.edit(16, 0);
+                }
+            }
+
+            QuickPick {
+                a: root.m.one-per-core;
+                activated => {
+                    root.edit(18, 0);
+                }
+            }
+
+            if root.m.has-only-p: QuickPick {
+                a: root.m.only-p;
+                activated => {
+                    root.edit(19, 0);
+                }
+            }
+            QuickPick {
+                a: root.m.from-rule;
+                activated => {
+                    root.edit(20, 0);
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+    }
+
+    for b in root.m.blocks: VerticalLayout {
+        spacing: Theme.s2;
+        accessible-role: groupbox;
+        accessible-label: b.title;
+        if b.group-title != "": Text {
+            text: b.group-title;
+            color: Theme.strong;
+            font-size: Theme.fs-m;
+            font-weight: 600;
+            accessible-role: AccessibleRole.text;
+            accessible-label: b.group-title;
+        }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            Text {
+                text: b.title;
+                color: Theme.strong;
+                font-size: Theme.fs-m;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+
+            if b.tag != "": Rectangle {
+                border-width: max(Theme.hair, Theme.edge);
+                border-color: Theme.line-strong;
+                border-radius: Theme.radius-s;
+                accessible-role: AccessibleRole.text;
+                accessible-label: b.tag;
+                HorizontalLayout {
+                    padding-left: Theme.s2;
+                    padding-right: Theme.s2;
+                    Text {
+                        text: b.tag;
+                        color: Theme.text;
+                        font-size: Theme.fs-s;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            QuickPick {
+                a: b.only;
+                activated => {
+                    root.edit(17, b.only-value);
+                }
+            }
+        }
+
+        GridLayout {
+            spacing: Theme.s1;
+            for core[ci] in b.cores: CoreTile {
+                col: Math.mod(ci, 8);
+                row: Math.floor(ci / 8);
+                c: core;
+                tab-stop: root.m.tab-stop;
+                first: root.m.first;
+                last: root.m.last;
+                active <=> root.active;
+                keys <=> root.keys;
+                toggled(v) => {
+                    root.edit(14, v);
+                }
+            }
+        }
+    }
+    if root.m.legend != "": Text {
+        text: root.m.legend;
+        color: Theme.muted;
+        font-size: Theme.fs-s;
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-label: root.m.legend;
+    }
+    if root.m.notes != "": Text {
+        text: root.m.notes;
+        color: Theme.muted;
+        font-size: Theme.fs-s;
+        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-label: root.m.notes;
+    }
+}

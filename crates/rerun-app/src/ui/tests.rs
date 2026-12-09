@@ -512,11 +512,14 @@ fn the_window_draws_its_first_frames_fast() {
                 logical: Some(32),
                 steps: vec![1, 2, 4, 8, 16, 31],
                 hybrid: true,
+                cpu_name: None,
+                live_pick_stale: false,
             };
             let a = AdvancedVm {
                 view: Some(view),
                 own: None,
                 lang,
+                topology: None,
             };
             let mut g = crate::vm::game_loading(220, None, None, lang);
             *g.advanced = a.clone();
@@ -639,6 +642,8 @@ fn the_window_draws_its_first_frames_fast() {
                     logical: Some(32),
                     steps: vec![1, 2, 4, 8, 16, 31],
                     hybrid: false,
+                    cpu_name: None,
+                    live_pick_stale: false,
                 };
                 let mut g = crate::vm::game_loading(220, None, None, lang);
                 *g.advanced = AdvancedVm::of_candidates(&cv, lang);
@@ -666,6 +671,164 @@ fn the_window_draws_its_first_frames_fast() {
                 let d = ui.get_game().advanced;
                 assert!(d.steam_take.is_empty() && !d.steam_limit.is_empty());
                 assert_eq!(d.steam_name, "other.exe");
+            }
+            // The map of the processors (ADR 0033, slice K-3): the own pick chosen, on a 5950X
+            // (32 threads, two cache groups), an i9-14900K (P and E), a Threadripper (128
+            // threads, two processor groups), collapsed and open, with and without a pick,
+            // in Windows' high contrast. Every processor has its name; a click changes rows in
+            // place at every level (the focus stays).
+            {
+                use crate::vm::Selection;
+                use rerun_core::hw::CpuTopology;
+                const R5950X: &str =
+                    include_str!("../../../../tests/fixtures/cpu/ryzen9-5950x.json");
+                const I9: &str = include_str!("../../../../tests/fixtures/cpu/i9-14900k.json");
+                const TR: &str =
+                    include_str!("../../../../tests/fixtures/cpu/threadripper-7980x.json");
+                // A tall window, so that the whole page is drawn (the map lies far down it).
+                let tall = 3600u32;
+                window.set_size(slint::PhysicalSize::new(WIDTH, tall));
+                buf.borrow_mut()
+                    .resize((WIDTH * tall) as usize, Rgb565Pixel(0));
+                let page = |json: &str, name: &str| {
+                    let t: CpuTopology = serde_json::from_str(json).unwrap();
+                    let mut v = a.view.clone().unwrap();
+                    v.live = None;
+                    v.cpu_name = Some(name.to_owned());
+                    let mut g = crate::vm::game_loading(220, None, None, lang);
+                    *g.advanced = AdvancedVm {
+                        view: Some(v),
+                        own: None,
+                        lang,
+                        topology: Some(Ok(t)),
+                    };
+                    let mut sel = Selection::preselected(&g);
+                    sel.edit(&g, Field::CpuMode(1));
+                    (g, sel)
+                };
+                let (g, mut sel) = page(R5950X, "AMD Ryzen 9 5950X 16-Core Processor");
+                ui.set_game(super::game(&g, &sel));
+                ui.set_advanced_open(true);
+                assert!(draw(), "the map without a pick is drawn");
+                let empty = picture();
+                let d = ui.get_game().advanced;
+                assert!(
+                    d.pick_mode && d.has_map && !d.cpu_mode.choices.row_data(0).unwrap().checked
+                );
+                assert_eq!(d.map.name, "AMD Ryzen 9 5950X 16-Core Processor");
+                assert_eq!(d.map.blocks.row_count(), 2);
+                let b0 = d.map.blocks.row_data(0).unwrap();
+                assert_eq!(b0.cores.row_count(), 8);
+                let c3 = b0.cores.row_data(3).unwrap();
+                assert_eq!(c3.threads.row_count(), 2);
+                let t7 = c3.threads.row_data(1).unwrap();
+                assert_eq!(t7.label, "7");
+                assert_eq!(
+                    t7.name,
+                    if en {
+                        "Core 3, thread 2 (logical processor 7), not selected"
+                    } else {
+                        "Kern 3, Thread 2 (logischer Prozessor 7), nicht gewählt"
+                    }
+                );
+                assert!(t7.enabled && !t7.selected && !t7.locked);
+                assert!(!d.map.has_only_p && d.map.legend.is_empty());
+                // A pick: the same models, the rows changed in place.
+                sel.edit(&g, Field::PickBlock { group: 0, llc: 1 });
+                let mut gd = ui.get_game();
+                let before = gd.advanced.map.blocks.clone();
+                let render = sel.advanced(&g);
+                let readout = sel.readout_local(&g);
+                gd.advanced = super::advanced::data(&gd.advanced, &render, readout.as_ref(), -1);
+                ui.set_game(gd);
+                assert!(draw(), "the map with a pick is drawn");
+                let d = ui.get_game().advanced;
+                assert!(
+                    d.map.blocks == before,
+                    "the model of the cache groups is kept"
+                );
+                let b1 = d.map.blocks.row_data(1).unwrap();
+                let held = b1.cores.row_data(0).unwrap().threads.row_data(0).unwrap();
+                assert!(
+                    held.selected && held.name.contains(if en { "selected" } else { "gewählt" })
+                );
+                assert!(
+                    !d.map
+                        .blocks
+                        .row_data(0)
+                        .unwrap()
+                        .cores
+                        .row_data(0)
+                        .unwrap()
+                        .threads
+                        .row_data(0)
+                        .unwrap()
+                        .selected
+                );
+                assert!(d.readout.contains("16"), "{}", d.readout);
+                assert_ne!(
+                    picture(),
+                    empty,
+                    "a picked processor looks other than a free one"
+                );
+                // Collapsed: no map, another picture; open again: the same one.
+                let open = picture();
+                ui.set_advanced_open(false);
+                assert!(draw(), "the collapsed section is drawn");
+                assert_ne!(picture(), open, "closing the section changes the page");
+                ui.set_advanced_open(true);
+                assert!(draw());
+                // High contrast: the edge carries the shapes.
+                let night_sky = SysColors {
+                    window: Rgb(0, 0, 0),
+                    window_text: Rgb(0xff, 0xff, 0xff),
+                    highlight: Rgb(0x8e, 0xe3, 0xf0),
+                    highlight_text: Rgb(0x26, 0x3b, 0x50),
+                    gray_text: Rgb(0xa6, 0xa6, 0xa6),
+                };
+                let normal = picture();
+                set_theme(&ui, &theme::tokens(ThemeChoice::Nacht, Some(&night_sky)));
+                ui.set_high_contrast(true);
+                assert!(draw(), "the map in high contrast is drawn");
+                assert_ne!(
+                    picture(),
+                    normal,
+                    "high contrast looks other than the theme"
+                );
+                set_theme(&ui, &theme::tokens(ThemeChoice::default(), None));
+                ui.set_high_contrast(false);
+                // A hybrid PC: the kinds are told apart by their labels and the legend.
+                let (g, mut sel) = page(I9, "Intel(R) Core(TM) i9-14900K");
+                sel.edit(&g, Field::PickPerformance);
+                ui.set_game(super::game(&g, &sel));
+                assert!(draw(), "the hybrid map is drawn");
+                let d = ui.get_game().advanced;
+                assert!(d.map.has_only_p && !d.map.legend.is_empty());
+                let b = d.map.blocks.row_data(0).unwrap();
+                assert_eq!(b.cores.row_count(), 24);
+                let kinds: Vec<String> = b.cores.iter().map(|c| c.kind.to_string()).collect();
+                assert_eq!(kinds.iter().filter(|k| *k == "P").count(), 8);
+                assert_eq!(kinds.iter().filter(|k| *k == "E").count(), 16);
+                // 128 threads in two processor groups: drawn, every processor named.
+                let (g, mut sel) = page(TR, "AMD Ryzen Threadripper PRO 7980X");
+                sel.edit(&g, Field::Thread { group: 1, index: 5 });
+                ui.set_game(super::game(&g, &sel));
+                assert!(draw(), "the 128 threads are drawn");
+                let d = ui.get_game().advanced;
+                let mut n = 0;
+                let mut titled = 0;
+                for b in d.map.blocks.iter() {
+                    titled += usize::from(!b.group_title.is_empty());
+                    for c in b.cores.iter() {
+                        for t in c.threads.iter() {
+                            assert!(!t.name.is_empty());
+                            n += 1;
+                        }
+                    }
+                }
+                assert_eq!((n, titled), (128, 2));
+                window.set_size(slint::PhysicalSize::new(WIDTH, HEIGHT));
+                buf.borrow_mut().truncate((WIDTH * HEIGHT) as usize);
             }
             ui.set_advanced_open(false);
         }
@@ -797,4 +960,72 @@ fn the_licences_button_takes_the_focus_back() {
     for other in [REPORT_OPENER, CLEAR_OPENER, STORE_ALL_OPENER] {
         assert_ne!(LICENCES_OPENER, other);
     }
+}
+
+/// The map of the processors (ADR 0033, slice K-3) is built so that a screen reader and the
+/// keyboard reach every processor: each one is a check box with its name, state and reason, only
+/// one is a Tab stop at a time (the roving focus), the arrow keys, Home, End and Space work, the
+/// readout is a live region, and the window's `edit` codes are the ones the view model reads.
+#[test]
+fn every_processor_of_the_map_is_a_named_stop_of_the_keyboard() {
+    let map = include_str!("../../ui/cpu_map.slint");
+    for want in [
+        "accessible-role: checkbox;",
+        "accessible-checkable: true;",
+        "accessible-checked: root.t.selected;",
+        "accessible-label: root.t.name;",
+        "accessible-description: root.t.desc;",
+        "focus-on-tab-navigation: (root.active >= 0 ? root.active : root.tab-stop) == root.t.pos;",
+        "Key.LeftArrow",
+        "Key.RightArrow",
+        "Key.UpArrow",
+        "Key.DownArrow",
+        "Key.Home",
+        "Key.End",
+        "e.text == \" \"",
+        "accessible-action-default",
+    ] {
+        assert!(map.contains(want), "{want}");
+    }
+    assert_eq!(
+        map.matches("for t in root.c.threads: ThreadToggle").count(),
+        1
+    );
+    assert_eq!(
+        map.matches(": ThreadToggle {").count(),
+        1,
+        "one kind of stop"
+    );
+    // The quick picks are named buttons.
+    assert!(map.contains("accessible-label: root.a.name;"));
+    // The readout is said when it changes.
+    let adv = include_str!("../../ui/advanced.slint");
+    assert!(adv.contains("accessible-live-region: AccessibleLiveness.polite;"));
+    // The codes the window sends are the view model's.
+    use crate::vm::Field;
+    for (code, call) in [
+        (13, "root.edit(13, i)"),
+        (14, "root.edit(14, v)"),
+        (15, "root.edit(15, 0)"),
+        (16, "root.edit(16, 0)"),
+        (17, "root.edit(17, b.only-value)"),
+        (18, "root.edit(18, 0)"),
+        (19, "root.edit(19, 0)"),
+        (20, "root.edit(20, 0)"),
+    ] {
+        assert!(
+            map.contains(call) || adv.contains(call),
+            "the window sends {call}"
+        );
+        assert!(Field::from_ui(code, 1).is_some(), "{code}");
+    }
+    assert_eq!(Field::from_ui(21, 0), None);
+    assert_eq!(
+        Field::from_ui(14, 64 + 5),
+        Some(Field::Thread { group: 1, index: 5 })
+    );
+    assert_eq!(
+        Field::from_ui(17, 4096 * 2 + 3),
+        Some(Field::PickBlock { group: 2, llc: 3 })
+    );
 }

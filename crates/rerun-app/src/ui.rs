@@ -847,8 +847,11 @@ fn poll(ui: &AppWindow, state: &Rc<RefCell<State>>) {
                 ui.set_status_signature(s(&l.index.signature));
                 rows_changed = true;
             }
-            Event::Game(g) => {
+            Event::Game(mut g) => {
                 if st.game == Some(g.app_id) {
+                    // The processors the window already has: the map and its readout are made
+                    // from them (never read here).
+                    g.advanced.topology = st.topology.clone();
                     // The first page of this visit: the preselection. Later pages (after a write
                     // or a refresh) keep what is still selectable.
                     let first = st.page.is_none();
@@ -896,6 +899,10 @@ fn poll(ui: &AppWindow, state: &Rc<RefCell<State>>) {
             Event::Readout { rule, vm } => advanced::answered(ui, &mut st, rule, *vm),
             Event::Topology(t) => {
                 st.topology = Some(*t);
+                let topology = st.topology.clone();
+                if let Some(page) = &mut st.page {
+                    page.advanced.topology = topology;
+                }
                 advanced::refresh(ui, &mut st);
             }
             Event::PreviewNone { app_id } => {

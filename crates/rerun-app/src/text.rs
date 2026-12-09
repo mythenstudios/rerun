@@ -2060,6 +2060,104 @@ pub enum Msg {
         /// A value.
         n: u32,
     },
+    /// The label of the choice between the CPU rule and an own pick of processors.
+    AdvCpuMode,
+    /// The choice: the CPU rule.
+    AdvCpuModeRule,
+    /// The choice: an own pick of processors.
+    AdvCpuModePick,
+    /// Why the own pick cannot be chosen: the processors of this PC are not known.
+    AdvPickNoTopology,
+    /// The heading of the map of the processors.
+    MapHeading,
+    /// How to use the map (mouse and keyboard).
+    MapIntro,
+    /// The title of a processor group of the map (only a PC with several has one).
+    MapGroup {
+        /// A value.
+        n: u32,
+    },
+    /// The title of a cache group of the map.
+    MapBlock {
+        /// A value.
+        n: u32,
+        /// A value.
+        level: u32,
+        /// A value (bytes).
+        size: u64,
+    },
+    /// The tag of the largest cache group (an X3D part).
+    MapLargest,
+    /// The tag of the cache group of the power-saving cores.
+    MapLowPower,
+    /// The title of a core tile.
+    MapCore {
+        /// A value.
+        n: u32,
+    },
+    /// The short label of a core kind on its tile (P, E, LP).
+    MapKindShort {
+        /// A value.
+        kind: KindWord,
+    },
+    /// The name of a core kind (the accessible name of a processor).
+    MapKindName {
+        /// A value.
+        kind: KindWord,
+    },
+    /// What the short labels mean (only on a PC with several kinds of core).
+    MapLegend,
+    /// The accessible name of one logical processor of the map.
+    MapThreadName {
+        /// A value.
+        core: u32,
+        /// A value (1-based, within the core).
+        thread: u32,
+        /// A value (the index within the processor group).
+        index: u32,
+        /// A value.
+        kind: KindWord,
+        /// A value.
+        selected: bool,
+    },
+    /// Why a processor of another group cannot be picked.
+    MapLockGroup,
+    /// The label of the quick picks.
+    MapActions,
+    /// Quick pick: every processor of the group.
+    MapAll,
+    /// Quick pick: no processor.
+    MapNone,
+    /// Quick pick: only the processors of one cache group.
+    MapOnlyBlock,
+    /// Quick pick: one thread per core.
+    MapOnePerCore,
+    /// Quick pick: only the performance cores.
+    MapOnlyP,
+    /// Quick pick: the processors the CPU rule selects.
+    MapFromRule,
+    /// The readout: nothing is picked.
+    AdvReadPickNone,
+    /// The note of the readout: picked processors on power-saving cores.
+    AdvReadPickLow {
+        /// A value.
+        n: u32,
+    },
+    /// A problem of the form: the pick names every logical processor.
+    AdvErrPickAll,
+}
+
+/// The kind of a core on the map of the processors (an argument of the map's messages).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KindWord {
+    /// A PC with one kind of core.
+    Plain,
+    /// A performance core (P).
+    Performance,
+    /// An efficient core (E).
+    Efficient,
+    /// A power-saving core (LP E).
+    LowPower,
 }
 
 /// The text of `m` in `lang`.
@@ -2082,6 +2180,16 @@ fn bytes(n: u64, de: bool) -> String {
         let tenths = (n.saturating_mul(10).saturating_add(MB / 2)) / MB;
         let sep = if de { ',' } else { '.' };
         format!("{}{sep}{} MB", tenths / 10, tenths % 10)
+    }
+}
+
+/// A cache size for the map: whole megabytes as "32 MB", else [`bytes`].
+fn size_text(n: u64, de: bool) -> String {
+    const MB: u64 = 1024 * 1024;
+    if n >= MB && n.is_multiple_of(MB) {
+        format!("{} MB", n / MB)
+    } else {
+        bytes(n, de)
     }
 }
 
@@ -3117,7 +3225,7 @@ fn en(m: Msg) -> Cow<'static, str> {
         AdvIntro => "Set the CPU rule, the launch method, the priority and compatibility flags yourself. No Topo checked these settings. They go through the same preview as the fixes, and undoing the change takes them back.",
         AdvActive { n } => return format!("Active: own rule (change No. {n})").into(),
         AdvUnavailable => "This game's Topo uses a launch method for which Rerun offers no own CPU rule yet. Compatibility flags still work.",
-        AdvCpuHeading => "CPU rule",
+        AdvCpuHeading => "CPU limit",
         AdvThreads => "Maximum threads",
         AdvThreadsNone => "No limit",
         AdvThreadsValue { n } => {
@@ -3170,7 +3278,7 @@ fn en(m: Msg) -> Cow<'static, str> {
         AdvReadNoRule => "No CPU limit: the game uses every processor.",
         AdvReadEmpty => "This rule selects no processor on this PC. The game would start unchanged.",
         AdvReadTopology => "Rerun cannot read the processors of this PC now. The starter decides at every start.",
-        AdvReadLocked => "Your own rule is not part of the plan while a fix with a CPU rule is chosen.",
+        AdvReadLocked => "Your own CPU limit is not part of the plan while a fix with a CPU rule is chosen.",
         AdvLockCpuFix => "A fix sets the CPU rule. An own rule replaces the fix: choose one of them.",
         AdvLockLayerFix => "A fix sets compatibility flags for the same program. Choose one of them.",
         AdvLockAntiCheat => "Anti-cheat found: Rerun does not set this.",
@@ -3213,6 +3321,58 @@ fn en(m: Msg) -> Cow<'static, str> {
         AdvSumPick { n } => {
             return if n == 1 { "own pick of 1 processor".into() } else { format!("own pick of {n} processors").into() };
         }
+        AdvCpuMode => "How to limit the CPU",
+        AdvCpuModeRule => "Rule",
+        AdvCpuModePick => "Your own pick of processors",
+        AdvPickNoTopology => "Your own pick needs the processors of this PC. Rerun has not read them yet, or cannot read them.",
+        MapHeading => "Processors of this PC",
+        MapIntro => "Pick the logical processors the game may use: click them, or move with the arrow keys and press Space. Tab enters and leaves the map.",
+        MapGroup { n } => return format!("Processor group {n}").into(),
+        MapBlock { n, level, size } => return format!("Cache group {n}, L{level}, {}", size_text(size, false)).into(),
+        MapLargest => "largest cache",
+        MapLowPower => "power-saving cores",
+        MapCore { n } => return format!("Core {n}").into(),
+        MapKindShort { kind } => match kind {
+            KindWord::Plain => "-",
+            KindWord::Performance => "P",
+            KindWord::Efficient => "E",
+            KindWord::LowPower => "LP",
+        },
+        MapKindName { kind } => match kind {
+            KindWord::Plain => "core",
+            KindWord::Performance => "performance core",
+            KindWord::Efficient => "efficient core",
+            KindWord::LowPower => "power-saving core",
+        },
+        MapLegend => "P performance core \u{b7} E efficient core \u{b7} LP power-saving core",
+        MapThreadName { core, thread, index, kind, selected } => {
+            let state = if selected { "selected" } else { "not selected" };
+            return match kind {
+                KindWord::Plain => format!("Core {core}, thread {thread} (logical processor {index}), {state}"),
+                _ => format!(
+                    "Core {core}, thread {thread} (logical processor {index}), {}, {state}",
+                    en(MapKindName { kind })
+                ),
+            }
+            .into();
+        }
+        MapLockGroup => "A pick uses one processor group. Clear the pick to choose in another group.",
+        MapActions => "Quick picks",
+        MapAll => "All",
+        MapNone => "None",
+        MapOnlyBlock => "Only this cache group",
+        MapOnePerCore => "One thread per core",
+        MapOnlyP => "Only P-cores",
+        MapFromRule => "Start from the rule",
+        AdvReadPickNone => "Nothing picked yet: the game uses every processor.",
+        AdvReadPickLow { n } => {
+            return if n == 1 {
+                "1 picked processor is on a power-saving core. Games rarely use these well.".into()
+            } else {
+                format!("{n} picked processors are on power-saving cores. Games rarely use these well.").into()
+            };
+        }
+        AdvErrPickAll => "Your pick names every logical processor of this PC, so it limits nothing. Pick fewer, or switch back to the rule.",
         TidyLine { n } => {
             return if n == 1 {
                 "1 older history entry removed".into()
@@ -4254,7 +4414,7 @@ fn de(m: Msg) -> Cow<'static, str> {
         AdvIntro => "Lege die CPU-Regel, die Startmethode, die Priorität und die Kompatibilitätsflags selbst fest. Kein Topo hat diese Einstellungen geprüft. Diese Einstellungen laufen durch dieselbe Vorschau wie die Fixes, und das Rückgängigmachen der Änderung nimmt sie zurück.",
         AdvActive { n } => return format!("Aktiv: eigene Regel (Änderung Nr. {n})").into(),
         AdvUnavailable => "Der Topo dieses Spiels nutzt eine Startmethode, für die Rerun noch keine eigene CPU-Regel anbietet. Kompatibilitätsflags gehen weiterhin.",
-        AdvCpuHeading => "CPU-Regel",
+        AdvCpuHeading => "CPU-Begrenzung",
         AdvThreads => "Maximale Threads",
         AdvThreadsNone => "Keine Begrenzung",
         AdvThreadsValue { n } => {
@@ -4307,7 +4467,7 @@ fn de(m: Msg) -> Cow<'static, str> {
         AdvReadNoRule => "Keine CPU-Begrenzung: Das Spiel nutzt alle Prozessoren.",
         AdvReadEmpty => "Diese Regel wählt auf diesem PC keinen Prozessor aus. Das Spiel würde unverändert starten.",
         AdvReadTopology => "Rerun kann die Prozessoren dieses PCs gerade nicht lesen. Der Starter entscheidet bei jedem Start.",
-        AdvReadLocked => "Deine eigene Regel gehört nicht zum Plan, solange ein Fix mit CPU-Regel gewählt ist.",
+        AdvReadLocked => "Deine eigene CPU-Begrenzung gehört nicht zum Plan, solange ein Fix mit CPU-Regel gewählt ist.",
         AdvLockCpuFix => "Ein Fix setzt die CPU-Regel. Eine eigene Regel ersetzt den Fix – wähle eines davon.",
         AdvLockLayerFix => "Ein Fix setzt Kompatibilitätsflags für dasselbe Programm. Wähle eines davon.",
         AdvLockAntiCheat => "Anti-Cheat gefunden: Rerun setzt das nicht.",
@@ -4350,6 +4510,58 @@ fn de(m: Msg) -> Cow<'static, str> {
         AdvSumPick { n } => {
             return if n == 1 { "eigene Wahl von 1 Prozessor".into() } else { format!("eigene Wahl von {n} Prozessoren").into() };
         }
+        AdvCpuMode => "So begrenzt du die CPU",
+        AdvCpuModeRule => "Regel",
+        AdvCpuModePick => "Eigene Prozessorwahl",
+        AdvPickNoTopology => "Die eigene Wahl braucht die Prozessoren dieses PCs. Rerun hat sie noch nicht gelesen oder kann sie nicht lesen.",
+        MapHeading => "Prozessoren dieses PCs",
+        MapIntro => "Wähle die logischen Prozessoren, die das Spiel nutzen darf: klicke sie an, oder bewege dich mit den Pfeiltasten und drücke die Leertaste. Mit Tab betrittst und verlässt du die Karte.",
+        MapGroup { n } => return format!("Prozessorgruppe {n}").into(),
+        MapBlock { n, level, size } => return format!("Cache-Gruppe {n}, L{level}, {}", size_text(size, true)).into(),
+        MapLargest => "grösster Cache",
+        MapLowPower => "Stromsparkerne",
+        MapCore { n } => return format!("Kern {n}").into(),
+        MapKindShort { kind } => match kind {
+            KindWord::Plain => "-",
+            KindWord::Performance => "P",
+            KindWord::Efficient => "E",
+            KindWord::LowPower => "LP",
+        },
+        MapKindName { kind } => match kind {
+            KindWord::Plain => "Kern",
+            KindWord::Performance => "Performance-Kern",
+            KindWord::Efficient => "Effizienz-Kern",
+            KindWord::LowPower => "Stromsparkern",
+        },
+        MapLegend => "P Performance-Kern \u{b7} E Effizienz-Kern \u{b7} LP Stromsparkern",
+        MapThreadName { core, thread, index, kind, selected } => {
+            let state = if selected { "gewählt" } else { "nicht gewählt" };
+            return match kind {
+                KindWord::Plain => format!("Kern {core}, Thread {thread} (logischer Prozessor {index}), {state}"),
+                _ => format!(
+                    "Kern {core}, Thread {thread} (logischer Prozessor {index}), {}, {state}",
+                    de(MapKindName { kind })
+                ),
+            }
+            .into();
+        }
+        MapLockGroup => "Eine Wahl nutzt eine Prozessorgruppe. Leere die Wahl, um in einer anderen Gruppe zu wählen.",
+        MapActions => "Schnellwahl",
+        MapAll => "Alle",
+        MapNone => "Keine",
+        MapOnlyBlock => "Nur diese Cache-Gruppe",
+        MapOnePerCore => "Ein Thread pro Kern",
+        MapOnlyP => "Nur P-Kerne",
+        MapFromRule => "Von der Regel ausgehen",
+        AdvReadPickNone => "Noch nichts gewählt: Das Spiel nutzt alle Prozessoren.",
+        AdvReadPickLow { n } => {
+            return if n == 1 {
+                "1 gewählter Prozessor gehört zu einem Stromsparkern. Spiele nutzen diese selten gut.".into()
+            } else {
+                format!("{n} gewählte Prozessoren gehören zu Stromsparkernen. Spiele nutzen diese selten gut.").into()
+            };
+        }
+        AdvErrPickAll => "Deine Wahl enthält alle logischen Prozessoren dieses PCs, also begrenzt sie nichts. Wähle weniger, oder wechsle zurück zur Regel.",
         TidyLine { n } => {
             return if n == 1 {
                 "1 älterer Verlaufseintrag entfernt".into()

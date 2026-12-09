@@ -12,8 +12,9 @@
 //!   what becomes forbidden is dropped from the form.
 //! - VA5 the form's problems before any plan, and the program of a Topo that names none.
 //! - VA6 the own settings in words (cards, history), and what the worker accepts.
-//! - VA7 a live pick of processors (ADR 0033, made in the CLI; the form has no control for it
-//!   until slice K-3) stays when the priority or the method changes; a rule field replaces it.
+//! - VA7 a live pick of processors (ADR 0033) fills the form in pick mode and stays when the
+//!   priority or the method changes; a rule field works only once the rule is chosen, and then
+//!   replaces it (the pick itself is `pickmap.rs`).
 
 use rerun_core::exec::LiveManual;
 use rerun_core::flow::{AdvancedStart, AdvancedView, Bitness, rule_view};
@@ -68,6 +69,8 @@ fn view() -> AdvancedView {
         logical: Some(32),
         steps: vec![1, 2, 4, 8, 16, 31],
         hybrid: false,
+        cpu_name: None,
+        live_pick_stale: false,
     }
 }
 
@@ -76,6 +79,7 @@ fn vm(v: AdvancedView, lang: Lang) -> AdvancedVm {
         view: Some(v),
         own: None,
         lang,
+        topology: None,
     }
 }
 
@@ -583,7 +587,7 @@ fn va6_own_settings_in_words_and_what_the_worker_accepts() {
 }
 
 #[test]
-fn va7_a_live_pick_stays_until_a_rule_field_replaces_it() {
+fn va7_a_live_pick_stays_until_the_rule_is_chosen_and_a_field_replaces_it() {
     use rerun_core::flow::Layout;
     use rerun_core::prim::{CpuPickSpec, LayoutText};
     let pick = CpuPickSpec {
@@ -624,9 +628,12 @@ fn va7_a_live_pick_stays_until_a_rule_field_replaces_it() {
         press(&mut f, &a, &fixes, &[Field::Method(1)]);
         let l = f.input(&a, &fixes).manual.unwrap().launch.unwrap();
         assert_eq!(l.pick.as_ref(), Some(&pick));
-        // A rule field replaces it, with the note about it.
+        // A rule field does nothing while the pick is chosen; with the rule chosen it replaces
+        // the pick, with the note about it.
         let mut f = Form::prefilled(&a);
         press(&mut f, &a, &fixes, &[Field::Smt(false)]);
+        assert_eq!(f.input(&a, &fixes).manual, None);
+        press(&mut f, &a, &fixes, &[Field::CpuMode(0), Field::Smt(false)]);
         let l = f.input(&a, &fixes).manual.unwrap().launch.unwrap();
         assert_eq!((l.pick, l.cpu.unwrap().smt), (None, Some(false)));
         assert_eq!(

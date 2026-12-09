@@ -557,8 +557,14 @@ pub fn game_cached(
                 Some(a) => crate::exec::live_state(a, m.steam_app, m.game.id()),
                 None => Ok(crate::exec::LiveState::default()),
             };
-            let advanced =
-                super::advanced::advanced(&report, m.read, m.profile.cpu.as_ref().ok(), &live);
+            let name = m.profile.cpu_name.as_ref().ok().and_then(|n| n.as_deref());
+            let advanced = super::advanced::advanced(
+                &report,
+                m.read,
+                m.profile.cpu.as_ref().ok(),
+                name,
+                &live,
+            );
             Box::new(MatchView {
                 report,
                 read: m.read.clone(),

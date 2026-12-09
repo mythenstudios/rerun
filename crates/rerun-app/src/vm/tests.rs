@@ -7,6 +7,7 @@ mod clear;
 mod history;
 mod options;
 mod own;
+mod pickmap;
 mod problems;
 mod rebind;
 mod store;

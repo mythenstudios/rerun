@@ -69,6 +69,8 @@ fn view_of(exes: Vec<ExeCandidate>) -> CandidatesView {
         logical: Some(32),
         steps: vec![1, 2, 4, 8, 16, 31],
         hybrid: false,
+        cpu_name: None,
+        live_pick_stale: false,
     }
 }
 

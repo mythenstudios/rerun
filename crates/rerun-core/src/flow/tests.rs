@@ -569,7 +569,7 @@ fn fa1_the_advanced_view_follows_the_topo_launch() {
     let mut r = report([Tri::Yes, Tri::Yes], &[]);
     r.main_exe = Some(rel("game.exe"));
     // No method: the matched executables are the choices, the method is `direct`.
-    let v = advanced(&r, &facts(Arch::X86), Some(&topology), &live);
+    let v = advanced(&r, &facts(Arch::X86), Some(&topology), None, &live);
     assert_eq!(
         v.start,
         AdvancedStart::Choose(vec![rel("game.exe"), rel(r"other\launcher.exe")])
@@ -596,7 +596,7 @@ fn fa1_the_advanced_view_follows_the_topo_launch() {
         systems: vec![],
         unreadable: false,
     };
-    let v = advanced(&r, &facts(Arch::X64), None, &live);
+    let v = advanced(&r, &facts(Arch::X64), None, None, &live);
     assert_eq!(v.start, AdvancedStart::Topo(rel(r"other\launcher.exe")));
     assert_eq!(
         (v.default_method, v.bitness, v.anti_cheat),
@@ -610,7 +610,7 @@ fn fa1_the_advanced_view_follows_the_topo_launch() {
     );
     // A later phase's method: no own launch settings.
     r.launch = Err(LaunchProblem::NotYet("hold"));
-    let v = advanced(&r, &facts(Arch::X64), None, &live);
+    let v = advanced(&r, &facts(Arch::X64), None, None, &live);
     assert_eq!(
         v.start,
         AdvancedStart::Unavailable(LaunchProblem::NotYet("hold"))
@@ -646,7 +646,7 @@ fn fa1_the_advanced_view_follows_the_topo_launch() {
         }),
         ..LiveState::default()
     };
-    let v = advanced(&r, &facts(Arch::X64), None, &Ok(state));
+    let v = advanced(&r, &facts(Arch::X64), None, None, &Ok(state));
     assert_eq!(
         v.live.clone().map(|l| (l.txn, l.manual)),
         Some((txn, manual))
@@ -659,12 +659,110 @@ fn fa1_the_advanced_view_follows_the_topo_launch() {
         &r,
         &facts(Arch::X64),
         None,
+        None,
         &Err(crate::exec::LiveError::Journal("x".into())),
     );
     assert!(v.live.is_none() && !v.kept_run);
     // A hybrid PC offers the performance class.
     let hybrid: crate::hw::CpuTopology = serde_json::from_str(I9_14900K).unwrap();
-    assert!(advanced(&r, &facts(Arch::X64), Some(&hybrid), &live).hybrid);
+    assert!(advanced(&r, &facts(Arch::X64), Some(&hybrid), None, &live).hybrid);
+}
+
+/// FA3 the processor name of the view is escaped, and a live hand pick is stale exactly when it
+/// was made on another layout (ADR 0033); an unreadable topology is not a stale pick.
+#[test]
+fn fa3_the_name_and_the_stale_pick() {
+    use super::advanced::{pick_is_stale, shown_name};
+    use crate::exec::LiveManual;
+    use crate::plan::{Manual, ManualLaunch};
+    use crate::prim::CpuPickSpec;
+    use rerun_proto::cpu::pick::{CpuPick, layout};
+    use rerun_proto::cpu::rule::Mode;
+    assert_eq!(shown_name(None), None);
+    assert_eq!(
+        shown_name(Some("AMD Ryzen 9 5950X")).as_deref(),
+        Some("AMD Ryzen 9 5950X")
+    );
+    let hostile = shown_name(Some("Evil\u{1b}]0;x\u{7}CPU")).unwrap();
+    assert!(
+        !hostile.contains('\u{1b}') && !hostile.contains('\u{7}'),
+        "{hostile}"
+    );
+    let t: crate::hw::CpuTopology = serde_json::from_str(R5950X).unwrap();
+    let other: crate::hw::CpuTopology = serde_json::from_str(I9_14900K).unwrap();
+    let live_with = |l| LiveManual {
+        txn: "00000001-0000000000000001".parse().unwrap(),
+        manual: Manual {
+            launch: Some(ManualLaunch {
+                pick: Some(CpuPickSpec::of_pick(&CpuPick {
+                    group: 0,
+                    mask: 0xfffc,
+                    mode: Mode::Hard,
+                    layout: l,
+                })),
+                ..ManualLaunch::default()
+            }),
+            ..Manual::default()
+        },
+        launch_txn: None,
+        flags: Vec::new(),
+    };
+    let here = live_with(layout(&t).unwrap());
+    assert!(!pick_is_stale(Some(&here), Some(&t)));
+    assert!(pick_is_stale(Some(&here), Some(&other)));
+    assert!(!pick_is_stale(Some(&here), None), "unknown is not stale");
+    assert!(!pick_is_stale(None, Some(&t)));
+    let rule = LiveManual {
+        manual: Manual::default(),
+        ..here.clone()
+    };
+    assert!(
+        !pick_is_stale(Some(&rule), Some(&other)),
+        "a rule is never stale"
+    );
+}
+
+/// FA4 "start from the rule": the rule's selection as a pick on this layout, the same processors
+/// and mode `select` gives; nothing for a rule that cannot be built or selects nothing.
+#[test]
+fn fa4_a_pick_from_the_rule() {
+    use super::pick_from_rule;
+    use crate::prim::{CpuRuleSpec, ModeSpec};
+    use rerun_proto::cpu::pick::layout;
+    use rerun_proto::cpu::rule::Bitness;
+    let t: crate::hw::CpuTopology = serde_json::from_str(R5950X).unwrap();
+    let rule = CpuRuleSpec {
+        max_threads: Some(8),
+        single_l3: Some(true),
+        smt: Some(false),
+        mode: Some(ModeSpec::Soft),
+        ..CpuRuleSpec::default()
+    };
+    let p = pick_from_rule(&t, &rule, Bitness::X64).unwrap();
+    assert_eq!(p.group, 0);
+    assert_eq!(p.processors.len(), 8);
+    assert_eq!(p.mode, Some(ModeSpec::Soft));
+    assert_eq!(p.layout.0, layout(&t).unwrap());
+    assert!(p.form().is_ok());
+    // The same mask the readout shows.
+    let v = super::rule_view(&Ok(t.clone()), &rule, Bitness::X64);
+    let sel = v.selection.unwrap();
+    assert_eq!(
+        p.pick().unwrap().mask,
+        sel.mask,
+        "the pick is what the rule selects"
+    );
+    // A rule that cannot be built, an empty rule: none.
+    assert!(pick_from_rule(&t, &CpuRuleSpec::default(), Bitness::X64).is_none());
+    let cores = CpuRuleSpec {
+        report_cores: Some(4),
+        ..CpuRuleSpec::default()
+    };
+    assert!(pick_from_rule(&t, &cores, Bitness::X64).is_none());
+    // An invalid topology: none.
+    let mut bad = t;
+    bad.llcs.clear();
+    assert!(pick_from_rule(&bad, &rule, Bitness::X64).is_none());
 }
 
 /// FA2 the steps of a thread limit on this PC: the usual numbers below the logical processors,

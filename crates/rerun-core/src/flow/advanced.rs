@@ -12,10 +12,11 @@
 //!   performance class).
 //! - [`cpu_topology`] and [`rule_view`]: the live readout. The topology is read once by the
 //!   caller (a session), the selection is pure and made again for every change of a field.
-//! - [`cpu_map`] and [`pick_view`] (ADR 0033, plan P5-CPUMAP): the map of this PC's processors a
-//!   hand pick is made on (one block per cache group, cores with their logical processors and
-//!   kinds), and what a pick selects here. `rerun system --cpus` draws the map as text; the
-//!   app's map follows with slice K-3.
+//! - [`cpu_map`], [`pick_view`] and [`pick_from_rule`] (ADR 0033, plan P5-CPUMAP): the map of
+//!   this PC's processors a hand pick is made on (one block per cache group, cores with their
+//!   logical processors and kinds), what a pick selects here, and a rule's selection as a pick.
+//!   `rerun system --cpus` draws the map as text; the app draws it as the Advanced section's map
+//!   (slice K-3).
 
 /// The layout fingerprint of a processor layout (ADR 0033) and how it is computed (validates the
 /// topology first), re-exported for the front ends.
@@ -83,6 +84,13 @@ pub struct AdvancedView {
     pub steps: Vec<u16>,
     /// The PC has more than one efficiency class: `prefer: performance` selects less.
     pub hybrid: bool,
+    /// The processor name of this PC (the brand string, escaped, display only: ADR 0015), the line
+    /// above the map of a hand pick (`None`: the processor reports none).
+    pub cpu_name: Option<String>,
+    /// The hand pick a live change holds was made on another processor layout than this PC has
+    /// now (ADR 0033): it is not applied at a start, and has to be picked again. `false` while
+    /// the topology is unknown.
+    pub live_pick_stale: bool,
 }
 
 impl AdvancedView {
@@ -128,6 +136,24 @@ pub fn thread_steps(logical: u16, cores: u16) -> Vec<u16> {
 /// The steps for a PC whose topology is unknown: the usual small numbers.
 const UNKNOWN_STEPS: &[u16] = &[1, 2, 4, 6, 8, 12, 16, 24];
 
+/// Whether the hand pick of `live` was made on another layout than `cpu` has (ADR 0033): `false`
+/// without a pick, without a readable topology or for a pick made on this layout.
+pub(super) fn pick_is_stale(live: Option<&LiveManual>, cpu: Option<&CpuTopology>) -> bool {
+    let pick = live
+        .and_then(|l| l.manual.launch.as_ref())
+        .and_then(|l| l.pick.as_ref());
+    match (pick, cpu.map(rerun_proto::cpu::pick::layout)) {
+        (Some(p), Some(Ok(now))) => p.layout.0 != now,
+        _ => false,
+    }
+}
+
+/// The processor name as a view carries it: escaped (the brand string is the processor's, or a
+/// hypervisor's, own word).
+pub(super) fn shown_name(name: Option<&str>) -> Option<String> {
+    name.map(|n| crate::escape::text(n).to_string())
+}
+
 pub(super) fn topology_facts(cpu: Option<&CpuTopology>) -> (Option<u16>, Vec<u16>, bool) {
     let Some(t) = cpu else {
         return (None, UNKNOWN_STEPS.to_vec(), false);
@@ -149,6 +175,7 @@ pub(crate) fn advanced(
     report: &OwnedReport,
     game: &GameFacts,
     cpu: Option<&CpuTopology>,
+    cpu_name: Option<&str>,
     live: &Result<LiveState, LiveError>,
 ) -> AdvancedView {
     let manual_method = |m: MethodSpec| match m {
@@ -197,6 +224,8 @@ pub(crate) fn advanced(
         logical,
         steps,
         hybrid,
+        cpu_name: shown_name(cpu_name),
+        live_pick_stale: pick_is_stale(state.and_then(|s| s.manual.as_ref()), cpu),
     }
 }
 
@@ -226,6 +255,26 @@ pub fn pick_view(
     bitness: Bitness,
 ) -> MachineView {
     pick_on_this_machine(topo.as_ref().map_err(String::as_str), pick, bitness)
+}
+
+/// What the CPU rule `rule` selects on `topo` for a program of `bitness`, as a hand pick on this
+/// layout ("start from the rule", ADR 0033): the map's starting point for an expert who wants to
+/// change a rule's selection by a few processors. `None` when the rule cannot be built, selects
+/// nothing here, or the topology is invalid. Pure.
+pub fn pick_from_rule(
+    topo: &CpuTopology,
+    rule: &CpuRuleSpec,
+    bitness: Bitness,
+) -> Option<CpuPickSpec> {
+    let r = rule.rule().ok()?;
+    let sel = rerun_proto::cpu::rule::select(topo, &r, bitness).ok()?;
+    let layout = rerun_proto::cpu::pick::layout(topo).ok()?;
+    Some(CpuPickSpec::of_pick(&rerun_proto::cpu::pick::CpuPick {
+        group: sel.group,
+        mask: sel.mask,
+        mode: r.mode,
+        layout,
+    }))
 }
 
 /// The map of this PC's processors a hand pick is made on (ADR 0033, plan P5-CPUMAP §5.8).

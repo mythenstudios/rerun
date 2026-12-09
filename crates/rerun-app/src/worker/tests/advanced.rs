@@ -15,6 +15,9 @@
 //!   before a plan, what the rule would not limit is said inline.
 //! - AA6 own flags: planned, applied, shown as live and not removable on the page, undone.
 //! - AA7 an own rule over a live one: the warning and the undo order.
+//! - AA8 a pick made on the map (ADR 0033, slice K-3) is planned with the picks, applied, live on
+//!   the page as the form's pick and undone bit for bit; a pick made on another layout than the
+//!   PC has is refused with the core's words, and nothing is written.
 
 use std::path::Path;
 
@@ -806,4 +809,95 @@ fn aa7_an_own_rule_over_a_live_one_warns_and_undoes_in_order() {
     let ev = rig.revert(t1);
     assert_eq!(result_of(&ev).tone, Tone::Done);
     assert!(rig.snap() == base, "{:#?}", base.diff(&rig.snap()));
+}
+
+#[test]
+fn aa8_a_pick_from_the_map_is_planned_applied_live_and_undone() {
+    for lang in Lang::ALL {
+        let mut rig = launch_rig(lang);
+        let before = rig.snap();
+        let ev = rig.run(Job::Topology);
+        let [Event::Topology(topo)] = ev.as_slice() else {
+            panic!("{ev:?}")
+        };
+        let topo = (**topo).clone();
+        let mut page = rig.page();
+        page.advanced.topology = Some(topo.clone());
+        let mut sel = Selection::default();
+        sel.edit(&page, Field::CpuMode(1));
+        sel.edit(&page, Field::PickBlock { group: 0, llc: 0 });
+        sel.edit(&page, Field::Thread { group: 0, index: 0 });
+        let m = sel.manual(&page).expect("a pick to plan");
+        let pick = m.launch.clone().unwrap().pick.expect("the form's pick");
+        assert_eq!(pick.processors, (1..16).collect::<Vec<u8>>());
+        assert!(m.launch.unwrap().cpu.is_none());
+        let (pv, done) = apply(&mut rig, &page, &sel);
+        let parts = pv.parts.as_ref().expect("the parts of the profile");
+        assert_eq!(parts.parts[0].from, tx(lang, Msg::PvFromManual));
+        // The page after the write: the live pick fills the form in pick mode, nothing to plan.
+        let mut page2 = game_in(&done).clone();
+        page2.advanced.topology = Some(topo.clone());
+        let live = page2.advanced.view.as_ref().unwrap().live.clone().unwrap();
+        assert_eq!(live.pick(), Some(&pick));
+        assert!(!page2.advanced.view.as_ref().unwrap().live_pick_stale);
+        let mut sel2 = Selection::default();
+        sel2.keep(&page2);
+        let r = sel2.advanced(&page2);
+        assert!(r.pick_mode);
+        let picked = r
+            .map
+            .unwrap()
+            .blocks
+            .iter()
+            .flat_map(|b| &b.cores)
+            .flat_map(|c| &c.threads)
+            .filter(|t| t.selected)
+            .count();
+        assert_eq!(picked, 15);
+        assert!(sel2.manual(&page2).is_none() && sel2.is_empty(&page2));
+        // The card says what was set.
+        let own = applied_of(&done).cards[0]
+            .own
+            .clone()
+            .expect("own settings");
+        assert_eq!(own.lines, [tx(lang, Msg::AdvSumPick { n: 15 })]);
+        // Undo: bit for bit.
+        let txn = applied_of(&done).cards[0].txn;
+        let ev = rig.run(Job::RevertPreview { txn });
+        assert!(dialog_of(&ev).can_confirm);
+        let ev = rig.revert(txn);
+        assert_eq!(result_of(&ev).tone, Tone::Done);
+        assert!(rig.snap() == before, "{:#?}", before.diff(&rig.snap()));
+
+        // Every processor of the PC: refused before any plan, said inline (the worker would
+        // refuse it as well).
+        let mut all = Selection::default();
+        all.edit(&page, Field::CpuMode(1));
+        all.edit(&page, Field::PickAll);
+        assert_eq!(all.manual(&page), None);
+        assert_eq!(
+            all.advanced(&page).problem.map(|p| p.before),
+            Some(tx(lang, Msg::AdvErrPickAll))
+        );
+
+        // A pick made on another PC's layout is refused by the core, with its words; the
+        // session's PC is the 5950X, the page's map was drawn from an i9.
+        let i9: rerun_core::hw::CpuTopology = serde_json::from_str(include_str!(
+            "../../../../../tests/fixtures/cpu/i9-14900k.json"
+        ))
+        .unwrap();
+        let mut elsewhere = page.clone();
+        elsewhere.advanced.topology = Some(Ok(i9));
+        let mut sel = Selection::default();
+        sel.edit(&elsewhere, Field::CpuMode(1));
+        sel.edit(&elsewhere, Field::PickPerformance);
+        assert!(sel.manual(&elsewhere).is_some());
+        let ev = plan(&mut rig, &elsewhere, &sel);
+        let [Event::PreviewRefused { result, .. }] = ev.as_slice() else {
+            panic!("{ev:?}")
+        };
+        let text = format!("{:?}", result.notice);
+        assert!(text.contains("layout"), "{text}");
+        assert!(rig.snap() == before, "nothing was written");
+    }
 }

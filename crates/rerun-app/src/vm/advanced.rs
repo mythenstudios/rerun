@@ -17,6 +17,10 @@
 //!   fix that sets flags for the same program, and both are locked with the reason while the
 //!   anti-cheat rule applies; a locked part stays as it is in the form, is not part of the plan
 //!   and comes back when the fix is unticked;
+//! - the CPU limit is a rule or the user's own pick of processors (ADR 0033, slice K-3): a radio
+//!   choice, the values of both sides kept for the session; the pick is made on the map
+//!   ([`super::pickmap`]) with its quick picks, a pick is one processor group, and the readout of
+//!   a pick is the core's pure `flow::pick_view` on the topology the window already has;
 //! - what the launcher case or a kept `run` forbids (a soft rule, a priority, the method
 //!   `watch`) is disabled with the reason, and dropped from the form when it becomes forbidden.
 //!
@@ -31,16 +35,21 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use rerun_core::escape::{self, Shown};
-use rerun_core::flow::{AdvancedStart, AdvancedView, Bitness, CandidatesView, SteamStart};
+use rerun_core::flow::{
+    AdvancedStart, AdvancedView, Bitness, CandidatesView, CpuMapView, SteamStart, cpu_layout,
+    cpu_map, pick_from_rule, pick_view,
+};
+use rerun_core::hw::CpuTopology;
 use rerun_core::journal::TxnId;
 use rerun_core::path::RelPath;
 use rerun_core::plan::{Manual, ManualError, ManualExe, ManualLaunch, ManualMethod};
 use rerun_core::policy::registry::TokenName;
 use rerun_core::prim::{
-    CpuRuleSpec, ExcludeFirstSpec, MachineView, MachineWhy, ModeSpec, PreferL3Spec, PreferSpec,
-    PrioritySpec, allowed,
+    CpuPickSpec, CpuRuleSpec, ExcludeFirstSpec, LayoutText, MachineView, MachineWhy, ModeSpec,
+    PreferL3Spec, PreferSpec, PrioritySpec, allowed,
 };
 
+use super::pickmap::{self, MapCtx, MapRender, PickAction, Sel};
 use super::write::TextLine;
 use crate::text::{Lang, Msg, t};
 
@@ -58,6 +67,10 @@ pub struct AdvancedVm {
     pub own: Option<CandidatesView>,
     /// The page's language.
     pub lang: Lang,
+    /// The processors of this PC as the worker read them once (`Event::Topology`; the window
+    /// sets it on the page, never the page's builder): the map, its readout and the pick's
+    /// checks are made from it. `None` until it has come.
+    pub topology: Option<Result<CpuTopology, String>>,
 }
 
 impl Default for AdvancedVm {
@@ -66,6 +79,7 @@ impl Default for AdvancedVm {
             view: None,
             own: None,
             lang: Lang::En,
+            topology: None,
         }
     }
 }
@@ -93,11 +107,23 @@ impl AdvancedVm {
             logical: cv.logical,
             steps: cv.steps.clone(),
             hybrid: cv.hybrid,
+            cpu_name: cv.cpu_name.clone(),
+            live_pick_stale: cv.live_pick_stale,
         };
         Self {
             view: Some(view),
             own: Some(cv.clone()),
             lang,
+            topology: None,
+        }
+    }
+
+    /// The map of this PC's processors for a program of the view's bitness (`None` until the
+    /// processors are known, or when they are unreadable or invalid).
+    fn map_in(&self, v: &AdvancedView) -> Option<CpuMapView> {
+        match &self.topology {
+            Some(Ok(t)) => cpu_map(t, v.bitness).ok(),
+            _ => None,
         }
     }
 
@@ -173,6 +199,32 @@ pub enum Field {
     Main(usize),
     /// The program Steam started last time, offered by the core, as the start program.
     TakeSteamStart,
+    /// How the CPU is limited: 0 the rule, 1 the user's own pick of processors.
+    CpuMode(usize),
+    /// One logical processor of the map, flipped.
+    Thread {
+        /// Its processor group.
+        group: u16,
+        /// Its index within the group.
+        index: u8,
+    },
+    /// Quick pick: every processor of the group.
+    PickAll,
+    /// Quick pick: nothing.
+    PickNone,
+    /// Quick pick: the processors of one cache group only.
+    PickBlock {
+        /// Its processor group.
+        group: u16,
+        /// Its cache group.
+        llc: u32,
+    },
+    /// Quick pick: one thread per core.
+    PickOnePerCore,
+    /// Quick pick: the performance cores only.
+    PickPerformance,
+    /// Quick pick: what the rule selects.
+    PickFromRule,
 }
 
 impl Field {
@@ -193,6 +245,20 @@ impl Field {
             10 => Self::Start(i?),
             11 => Self::Main(i?),
             12 => Self::TakeSteamStart,
+            13 => Self::CpuMode(i?),
+            14 => Self::Thread {
+                group: u16::try_from(value / 64).ok()?,
+                index: u8::try_from(value % 64).ok()?,
+            },
+            15 => Self::PickAll,
+            16 => Self::PickNone,
+            17 => Self::PickBlock {
+                group: u16::try_from(value / 4096).ok()?,
+                llc: u32::try_from(value % 4096).ok()?,
+            },
+            18 => Self::PickOnePerCore,
+            19 => Self::PickPerformance,
+            20 => Self::PickFromRule,
             _ => return None,
         })
     }
@@ -262,10 +328,13 @@ pub struct Form {
     main: Option<RelPath>,
     /// Flags chosen now (a flag that is live is not in here).
     flags: BTreeSet<String>,
-    /// A live pick of processors (ADR 0033, made in the CLI; the form has no control for it
-    /// until slice K-3): planned on with the launch part while no rule field is set, so a
-    /// change of the priority or the method keeps it; a rule field replaces it.
-    pick: Option<rerun_core::prim::CpuPickSpec>,
+    /// The CPU limit is the user's own pick (ADR 0033), not the rule. The values of both sides
+    /// are kept while the other is chosen; only the chosen one is planned.
+    pick_mode: bool,
+    /// The user's own pick of processors: the live one, or what was picked on the map (`None`:
+    /// nothing picked). Its layout is the one it was made on; a pick of another layout than this
+    /// PC's is stale and shows nothing picked.
+    pick: Option<CpuPickSpec>,
 }
 
 impl Default for Form {
@@ -284,6 +353,7 @@ impl Default for Form {
             start: None,
             main: None,
             flags: BTreeSet::new(),
+            pick_mode: false,
             pick: None,
         }
     }
@@ -307,6 +377,8 @@ pub enum Problem {
     NoRule,
     /// The CPU rule limits nothing.
     NoRestriction,
+    /// The pick names every logical processor of this PC: it limits nothing.
+    PickAll,
     /// The program Steam starts is not chosen.
     NeedsStart,
     /// The main program of a game without a Topo is not chosen.
@@ -327,6 +399,10 @@ impl Form {
             f.priority = l.priority;
             f.start = l.start.clone();
             f.pick = l.pick.clone();
+            f.pick_mode = l.pick.is_some();
+            if let Some(p) = &l.pick {
+                f.soft = p.mode == Some(ModeSpec::Soft);
+            }
             if let Some(c) = &l.cpu {
                 f.max_threads = c.max_threads;
                 f.smt = c.smt.unwrap_or(true);
@@ -373,8 +449,6 @@ impl Form {
             *self = Self::prefilled(a);
             return;
         }
-        // A live pick is the live state's, never typed: the one live now.
-        self.pick = Self::prefilled(a).pick;
         if let AdvancedStart::Choose(list) = &v.start {
             if self.start.as_ref().is_some_and(|s| !list.contains(s)) {
                 self.start = None;
@@ -395,8 +469,29 @@ impl Form {
             .retain(|f| v.tokens.contains(&f.as_str()) && !live.contains(&f.as_str()));
     }
 
-    /// The CPU rule the fields describe (`None`: no field limits anything or is set).
+    /// The CPU rule the form plans: the fields' rule while the CPU limit is the rule (`None`: no
+    /// field limits anything or is set, or the limit is the user's own pick).
     pub fn cpu(&self) -> Option<CpuRuleSpec> {
+        if self.pick_mode {
+            return None;
+        }
+        self.rule_fields()
+    }
+
+    /// The pick the form plans: the user's own pick while the CPU limit is the pick, in the
+    /// form's mode.
+    fn pick_part(&self) -> Option<CpuPickSpec> {
+        if !self.pick_mode {
+            return None;
+        }
+        self.pick.clone().map(|mut p| {
+            p.mode = self.soft.then_some(ModeSpec::Soft);
+            p
+        })
+    }
+
+    /// The rule the fields describe, whichever side is chosen ("start from the rule").
+    fn rule_fields(&self) -> Option<CpuRuleSpec> {
         let set = self.max_threads.is_some()
             || !self.smt
             || self.single_l3
@@ -418,11 +513,7 @@ impl Form {
 
     fn launch_part(&self, v: &AdvancedView) -> Option<ManualLaunch> {
         let cpu = self.cpu();
-        let pick = if cpu.is_none() {
-            self.pick.clone()
-        } else {
-            None
-        };
+        let pick = self.pick_part();
         if cpu.is_none() && pick.is_none() && self.priority.is_none() && self.method.is_none() {
             return None;
         }
@@ -436,6 +527,32 @@ impl Form {
             priority: self.priority,
             pick,
         })
+    }
+
+    /// The processors picked on `map`: the form's pick when it was made on this layout, else
+    /// nothing (a stale pick shows nothing picked and is replaced by the first click).
+    fn sel(&self, map: &CpuMapView) -> Sel {
+        match &self.pick {
+            Some(p) if p.layout.0 == map.layout => Sel {
+                group: p.group,
+                set: p.processors.iter().copied().collect(),
+            },
+            _ => Sel::default(),
+        }
+    }
+
+    /// A click or a quick pick on the map of `a`.
+    fn pick_act(&mut self, a: &AdvancedVm, v: &AdvancedView, action: PickAction) {
+        let Some(map) = a.map_in(v) else {
+            return;
+        };
+        let next = pickmap::act(&map, &self.sel(&map), action);
+        self.pick = (!next.set.is_empty()).then(|| CpuPickSpec {
+            group: next.group,
+            processors: next.set.into_iter().collect(),
+            mode: None,
+            layout: LayoutText(map.layout),
+        });
     }
 
     fn method_now(&self, v: &AdvancedView) -> ManualMethod {
@@ -522,6 +639,9 @@ impl Form {
         let own = a.own.is_some();
         let l = self.locks_in(a, v, fixes);
         let launch_free = l.launch.is_none();
+        // The rule's fields work while the CPU limit is the rule, the map while it is the pick.
+        let rule_free = launch_free && !self.pick_mode;
+        let pick_free = launch_free && self.pick_mode;
         let live_flags = |t: &str| {
             v.live
                 .as_ref()
@@ -529,23 +649,23 @@ impl Form {
         };
         let before = self.clone();
         match field {
-            Field::ThreadsLess if launch_free => {
+            Field::ThreadsLess if rule_free => {
                 self.max_threads = match self.max_threads {
                     None => v.steps.last().copied(),
                     Some(n) => v.steps.iter().rev().find(|s| **s < n).copied().or(Some(n)),
                 };
             }
-            Field::ThreadsMore if launch_free => {
+            Field::ThreadsMore if rule_free => {
                 self.max_threads = self
                     .max_threads
                     .and_then(|n| v.steps.iter().find(|s| **s > n).copied());
             }
-            Field::Smt(on) if launch_free => self.smt = on,
-            Field::SingleL3(on) if launch_free => self.single_l3 = on,
-            Field::Prefer(i) if launch_free && (v.hybrid || self.prefer_perf) => {
+            Field::Smt(on) if rule_free => self.smt = on,
+            Field::SingleL3(on) if rule_free => self.single_l3 = on,
+            Field::Prefer(i) if rule_free && (v.hybrid || self.prefer_perf) => {
                 self.prefer_perf = i == 1;
             }
-            Field::Exclude(i) if launch_free && i < 3 => {
+            Field::Exclude(i) if rule_free && i < 3 => {
                 self.exclude = match i {
                     1 => Some(ExcludeFirstSpec::Thread),
                     2 => Some(ExcludeFirstSpec::Core),
@@ -591,6 +711,30 @@ impl Form {
             Field::Main(i) if own && l.launch != Some(LockWhy::NoProgram) => {
                 if let Some(p) = a.listed(self.main.as_ref()).get(i) {
                     self.main = Some(p.clone());
+                }
+            }
+            Field::CpuMode(i) if launch_free && i < 2 => {
+                self.pick_mode = i == 1 && (self.pick.is_some() || a.map_in(v).is_some());
+            }
+            Field::Thread { group, index } if pick_free => {
+                self.pick_act(a, v, PickAction::Toggle { group, index });
+            }
+            Field::PickAll if pick_free => self.pick_act(a, v, PickAction::All),
+            Field::PickNone if pick_free => self.pick_act(a, v, PickAction::Clear),
+            Field::PickBlock { group, llc } if pick_free => {
+                self.pick_act(a, v, PickAction::Block { group, llc });
+            }
+            Field::PickOnePerCore if pick_free => self.pick_act(a, v, PickAction::OnePerCore),
+            Field::PickPerformance if pick_free => {
+                self.pick_act(a, v, PickAction::OnlyPerformance);
+            }
+            Field::PickFromRule if pick_free => {
+                if let (Some(rule), Some(Ok(t))) = (self.rule_fields(), &a.topology)
+                    && let Some(mut p) = pick_from_rule(t, &rule, v.bitness)
+                {
+                    // The mode is the form's one, shared with the rule.
+                    p.mode = None;
+                    self.pick = Some(p);
                 }
             }
             Field::TakeSteamStart if launch_free => {
@@ -644,6 +788,17 @@ impl Form {
         };
         if launch.is_none() && layers.is_empty() {
             return Input { clearing, ..none };
+        }
+        // A pick of every logical processor of this PC limits nothing (the planner says so too).
+        if let Some(p) = launch.as_ref().and_then(|l| l.pick.as_ref())
+            && let Some(Ok(t)) = &a.topology
+            && cpu_layout(t).is_ok_and(|now| now == p.layout.0)
+            && p.processors.len() == t.cpus.len()
+        {
+            return Input {
+                problem: Some(Problem::PickAll),
+                ..none
+            };
         }
         let mut m = Manual {
             launch,
@@ -839,8 +994,14 @@ pub struct AdvancedRender {
     pub active: Option<String>,
     /// The Topo's launch has no own launch settings.
     pub unavailable: Option<String>,
-    /// The CPU rule's heading.
+    /// The CPU limit's heading.
     pub cpu_heading: String,
+    /// The CPU limit is the user's own pick: the map, not the rule's fields.
+    pub pick_mode: bool,
+    /// The choice between the rule and the own pick.
+    pub cpu_mode: GroupRender,
+    /// The map of the processors (the own pick is chosen and the processors are known).
+    pub map: Option<MapRender>,
     /// Why the whole launch part is locked.
     pub launch_note: Option<TextLine>,
     /// The thread limit.
@@ -996,6 +1157,39 @@ impl AdvancedVm {
                 None,
             )
         });
+        let map = form.pick_mode.then(|| self.map_in(v)).flatten().map(|m| {
+            let sel = form.sel(&m);
+            let from_rule = form
+                .rule_fields()
+                .zip(self.topology.as_ref().and_then(|t| t.as_ref().ok()))
+                .and_then(|(r, t)| pick_from_rule(t, &r, v.bitness))
+                .is_some();
+            pickmap::render(
+                &m,
+                &MapCtx {
+                    lang,
+                    cpu_name: v.cpu_name.as_deref(),
+                    free: launch_free,
+                    sel: &sel,
+                    from_rule,
+                },
+            )
+        });
+        let pick_possible = form.pick.is_some() || self.map_in(v).is_some();
+        let cpu_mode = group(
+            lang,
+            Msg::AdvCpuMode,
+            vec![
+                (tx(lang, Msg::AdvCpuModeRule), !form.pick_mode, launch_free),
+                (
+                    tx(lang, Msg::AdvCpuModePick),
+                    form.pick_mode,
+                    launch_free && pick_possible,
+                ),
+            ],
+            (!pick_possible && launch_free)
+                .then(|| TextLine::text(tx(lang, Msg::AdvPickNoTopology))),
+        );
         let exclude = group(
             lang,
             Msg::AdvExclude,
@@ -1200,6 +1394,9 @@ impl AdvancedVm {
                 _ => None,
             },
             cpu_heading: tx(lang, Msg::AdvCpuHeading),
+            pick_mode: form.pick_mode,
+            cpu_mode,
+            map,
             launch_note: l
                 .launch
                 .as_ref()
@@ -1258,6 +1455,8 @@ impl AdvancedVm {
         let l = form.locks_in(self, &v, fixes);
         let m = if l.launch.is_some() {
             Msg::AdvReadLocked
+        } else if form.pick_mode {
+            return self.pick_readout(form, &v);
         } else if form.cpu().is_none() {
             Msg::AdvReadNoRule
         } else {
@@ -1271,10 +1470,35 @@ impl AdvancedVm {
     }
 }
 
+impl AdvancedVm {
+    /// What the own pick selects on this PC, from the topology the window has (`None` until it
+    /// has come, and then only the core's early word that the live pick no longer fits).
+    fn pick_readout(&self, form: &Form, v: &AdvancedView) -> Option<ReadoutVm> {
+        let word = |m: Msg| ReadoutVm {
+            line: tx(self.lang, m),
+            detail: None,
+            note: None,
+        };
+        let Some(topo) = &self.topology else {
+            return (v.live_pick_stale && form.pick.is_some()).then(|| word(Msg::AdvReadPickStale));
+        };
+        match (topo, form.pick_part()) {
+            (Err(why), _) => Some(ReadoutVm {
+                line: tx(self.lang, Msg::AdvReadTopology),
+                detail: Some(escape::text(why).into_owned()),
+                note: None,
+            }),
+            (Ok(_), None) => Some(word(Msg::AdvReadPickNone)),
+            (Ok(_), Some(spec)) => Some(readout(&pick_view(topo, &spec, v.bitness), self.lang)),
+        }
+    }
+}
+
 fn problem_line(p: &Problem, lang: Lang) -> TextLine {
     match p {
         Problem::NoRule => TextLine::text(tx(lang, Msg::AdvErrNoRule)),
         Problem::NoRestriction => TextLine::text(tx(lang, Msg::AdvErrNoRestriction)),
+        Problem::PickAll => TextLine::text(tx(lang, Msg::AdvErrPickAll)),
         Problem::NeedsStart => TextLine::text(tx(lang, Msg::AdvNeedsStart)),
         Problem::NeedsMain => TextLine::text(tx(lang, Msg::AdvNeedsMain)),
         Problem::Other(s) => TextLine::named(
@@ -1307,6 +1531,9 @@ impl AdvancedRender {
             active: None,
             unavailable: None,
             cpu_heading: String::new(),
+            pick_mode: false,
+            cpu_mode: g(Msg::AdvCpuMode),
+            map: None,
             launch_note: None,
             threads: ThreadsRender {
                 label: tx(lang, Msg::AdvThreads),
@@ -1420,10 +1647,25 @@ pub fn readout(v: &MachineView, lang: Lang) -> ReadoutVm {
                     of: u32::from(s.of),
                 },
             );
+            // LP E-cores in a hand pick (D2 b): allowed, said.
+            let notes: Vec<String> = [
+                v.x86_capped.then(|| tx(lang, Msg::AdvReadCap)),
+                (v.low_power > 0).then(|| {
+                    tx(
+                        lang,
+                        Msg::AdvReadPickLow {
+                            n: u32::from(v.low_power),
+                        },
+                    )
+                }),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
             ReadoutVm {
                 line: format!("{head}: {}", parts.join(", ")),
                 detail: None,
-                note: v.x86_capped.then(|| tx(lang, Msg::AdvReadCap)),
+                note: (!notes.is_empty()).then(|| notes.join(" ")),
             }
         }
         Err(MachineWhy::NoRule) => ReadoutVm {
@@ -1432,7 +1674,7 @@ pub fn readout(v: &MachineView, lang: Lang) -> ReadoutVm {
             note: None,
         },
         // A pick that names a processor the group lacks (a hand-edited profile) selects nothing
-        // here either; the map of slice K-3 never offers one.
+        // here either; the map never offers one.
         Err(MachineWhy::Empty { .. } | MachineWhy::PickMissing) => ReadoutVm {
             line: tx(lang, Msg::AdvReadEmpty),
             detail: None,
@@ -1504,7 +1746,7 @@ pub fn manual_lines(m: &Manual, lang: Lang) -> Vec<String> {
                 p.push(tx(lang, Msg::AdvSumSoft));
             }
         }
-        // ADR 0033: a pick made in the CLI (the app's map follows with slice K-3).
+        // ADR 0033: a pick of processors (made on the map or in the CLI).
         if let Some(k) = &l.pick {
             p.push(tx(
                 lang,
