@@ -657,3 +657,6 @@ mod crash_tests;
 pub(crate) mod purge_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod format_freeze;

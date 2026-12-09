@@ -1,0 +1,15 @@
+# INVENTED test data for the frozen format-1 index (docs/adr/0034-format-freeze.md): no real tool, URL or hash.
+# A community package: a page to read, nothing to download, no files.
+format: 1
+id: invented-community
+name: Invented Community Tool
+status: active
+tier: community
+source:
+  page: "https://invented.example.org/community"
+version: "3.1"
+sha256: "F354EE99E2BC863CE19D80B843353476394EBC3530A51C9290D629065BACC3B3"
+license: "MIT"
+arch: [x64]
+slots: []
+files: []

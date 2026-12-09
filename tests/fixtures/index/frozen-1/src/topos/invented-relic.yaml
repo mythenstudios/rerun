@@ -1,0 +1,22 @@
+# INVENTED test data for the frozen format-1 index (docs/adr/0034-format-freeze.md): no real game, URL or hash.
+# A retired Topo that watches a launcher's child process and has no issue.
+format: 1
+id: invented-relic
+title: "Invented Relic"
+status: retired
+rev: 7
+tested_on: [x64]
+
+match:
+  steam_appid: 1
+  exes:
+    - { path: "relic.exe", sha1: "102BFE156A778AFA741230B7760BC2779C0D463E", api: ddraw }
+
+launch:
+  chain: [steam]
+  method: watch
+  fallback: hold
+  start: "relic_launcher.exe"
+  priority: high
+
+issues: []

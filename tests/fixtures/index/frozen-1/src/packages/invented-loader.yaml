@@ -1,0 +1,19 @@
+# INVENTED test data for the frozen format-1 index (docs/adr/0034-format-freeze.md): no real tool, URL or hash.
+# One download per architecture (assets).
+format: 1
+id: invented-loader
+name: Invented Loader
+status: active
+tier: established
+source:
+  repo: "https://github.com/invented-org/invented-loader"
+version: "10.0.2"
+assets:
+  - { arch: x86, url: "https://github.com/invented-org/invented-loader/releases/download/v10.0.2/loader-x86.zip", sha256: "469F150B7CD17199C255AA57A8A903A46EE65C22F88A2E284175DF5541D6904C" }
+  - { arch: x64, url: "https://github.com/invented-org/invented-loader/releases/download/v10.0.2/loader-x64.zip", sha256: "67DF55A92AB2500F784FDB1882EBF343949549D8022618F6E13F4B9D809B1F58" }
+license: "MIT"
+arch: [x86, x64]
+slots: [dinput8.dll]
+files:
+  - { from: "dinput8.dll", to: "dinput8.dll", sha256: "0574B5D122426786AF074CB9C9EE1F9CF45B0ACF8C3EF961095CF5D620888192", arch: [x86] }
+  - { from: "dinput8.dll", to: "dinput8.dll", sha256: "A2FBCCFA2C1873A577464DB9937F9C1527F63AA1356F6FB030AFB98F3612FC3D", arch: [x64] }

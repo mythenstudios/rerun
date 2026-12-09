@@ -1,0 +1,28 @@
+# INVENTED test data for the frozen format-1 index (docs/adr/0034-format-freeze.md): no real game, URL or hash.
+# A small Topo of one API with an in-process launch rule (report_cores), a package and no Steam ID.
+format: 1
+id: invented-racer
+title: "Invented Racer"
+status: needs-retest
+rev: 1
+tested_on: [x64]
+
+match:
+  exes:
+    - { path: "racer.exe", sha1: "3A71E089191E419148237A3C0BEAE597C4BD8DBD", api: d3d9 }
+
+launch:
+  chain: [steam, upc, ea-app, rockstar, battlenet, epic, gog-galaxy]
+  method: inproc
+  cpu: { max_threads: 6, report_cores: 6 }
+
+issues:
+  - id: slow-graphics
+    title: "Slow graphics"
+    when:
+      gpu.vendor: nvidia
+    variants:
+      - id: wrapper
+        status: verified
+        kind: enhancement
+        steps: [{ package: invented-wrapper }]

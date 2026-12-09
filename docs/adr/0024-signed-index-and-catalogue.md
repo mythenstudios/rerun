@@ -103,7 +103,7 @@ A **known** entry has passed every rule the strict loader applied before this am
 - Formats are additive. One set of typed structs reads every format up to `ENTRY_FORMAT`, with the newer parts optional. ADR 0005's "a v2 gets its own schema files, the loader branches on `format`" therefore remains only for a non-additive format, which needs its own ADR.
 - A **tightened** rule needs no new format. A newer build sets aside the entries it hits (`Refused`).
 - Topos and packages share one counter (`ENTRY_FORMAT`). `docs/02-topo-format.md` gets a format history.
-- **Format 1 is frozen with the first release** (A6), not with this amendment. Until then no index has been published, so every addition stays format 1 and needs no bump. This covers the content of ADR 0031 and ADR 0032, the `anti_cheat` release if `ANTI_CHEAT_RELEASE_REVIEWED` opens before A6, and any other step, field or value added before then.
+- **Format 1 is frozen with the first release** (A6), not with this amendment. R5 (ADR 0034) tests it: the frozen bundle holds every field and value of entry format 1 and fails when a schema property is added without it. Until then no index has been published, so every addition stays format 1 and needs no bump. This covers the content of ADR 0031 and ADR 0032, the `anti_cheat` release if `ANTI_CHEAT_RELEASE_REVIEWED` opens before A6, and any other step, field or value added before then.
 - From the first release on, every addition in the list above is format 2 or later. The format history records which features format 1 holds as released.
 - The floor functions (§5) exist from the start, with every feature at 1, so their structure is in place before the first bump.
 

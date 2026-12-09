@@ -332,7 +332,7 @@ ADR 0024. One bundle `index.json` holds every released Topo and package; `index.
 
 ### Format history
 
-One counter for Topos and packages (`ENTRY_FORMAT`). **Format 1 is frozen with the first release (A6)**: until then no index is published and every addition is format 1. From the first release on, a new field anywhere in an entry (the reused step specs included), a new step kind or enum value, a wider limit or pattern, an opened `*_REVIEWED` gate and any change of meaning (better: a new key) is a new entry format, with a row here, a line in the floor function, a test, and a `format` bump in the source files that use it. A tightened rule needs no new format: a newer Rerun sets aside the entries it hits.
+One counter for Topos and packages (`ENTRY_FORMAT`). **Format 1 is frozen with the first release (A6)** (R5, ADR 0034: the bundle `tests/fixtures/index/format-1.json` holds every field of format 1 and a test asks for each schema property, so an addition before A6 must land in it too): until then no index is published and every addition is format 1. From the first release on, a new field anywhere in an entry (the reused step specs included), a new step kind or enum value, a wider limit or pattern, an opened `*_REVIEWED` gate and any change of meaning (better: a new key) is a new entry format, with a row here, a line in the floor function, a test, and a `format` bump in the source files that use it. A tightened rule needs no new format: a newer Rerun sets aside the entries it hits.
 
 | Entry format | Released with | Adds |
 |---|---|---|

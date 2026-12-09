@@ -1,0 +1,176 @@
+# INVENTED test data for the frozen format-1 index (docs/adr/0034-format-freeze.md): no real game, URL or hash.
+# One Topo that uses every field and every step kind of entry format 1 that a released Topo may hold.
+format: 1
+id: invented-arena
+title: "Invented Arena"
+status: active
+rev: 2
+tested_on: [x64, arm64]
+
+match:
+  steam_appid: 4294967295
+  exes:
+    - { path: "arena.exe", sha1: "400A050B1857AFE10E271F0AA8D90CD454F7F469", sha256: "C378AAB925FF45B3FA53B4878DB5FB93EF74DD41803A4D088760FDF8D80B1A57", api: d3d9 }
+    - { path: "arena_dx9.exe", sha1: "A46117A8B71D8C1F6A51A0CC632D0385C0A6C15C", sha256: "456138D60662E23E217ABC3DFD290E2EF840A47B4A2AF6220AEB27ADDB59AA6B", api: d3d9 }
+    - { path: "arena_dx11.exe", sha1: "C43928BFE73DD5B88E0824729844C62EC88C628A", sha256: "EC1B967289FADFCFA4FAD0953D8B8403FDE797E98BC2BEA82E03738892F9A807", api: d3d11 }
+    - { path: "bin/arena_gl.exe", sha256: "8E9738277C7889F516CAD81513D726D18F02E9BAC2EB135F220615986AD7F6D8", api: opengl }
+
+launch:
+  chain: [steam]
+  method: auto
+  fallback: direct
+  start: "arena.exe"
+  priority: above_normal
+
+user_data:
+  documents: 'My Games\Invented Arena'
+
+options:
+  - id: graphics-api
+    title: "Graphics API"
+    sources:
+      - { type: pcgw, url: "https://www.pcgamingwiki.com/wiki/Invented_Arena#API" }
+    values:
+      - id: dx9
+        title: "DirectX 9"
+        status: unverified
+        steps: [{ start: "arena_dx9.exe" }, { launch_args: ["-dx9"] }]
+      - id: dx11
+        title: "DirectX 11"
+        status: reported
+        steps: [{ start: "arena_dx11.exe" }, { launch_args: ["-dx11", "+fullscreen=1"] }]
+  - id: frame-cap
+    title: "Frame rate cap"
+    sources:
+      - { type: official, url: "https://invented.example.org/arena/manual" }
+    values:
+      - id: sixty
+        title: "60 frames per second"
+        status: verified
+        steps:
+          - ini_set:
+              root: user_data
+              file: "Config/game.ini"
+              values:
+                - { section: Engine, key: MaxFps, value: "60" }
+      - id: uncapped
+        title: "No cap"
+        status: reported
+        steps:
+          - ini_set:
+              root: user_data
+              file: "Config/game.ini"
+              values:
+                - { section: Engine, key: MaxFps, value: "0" }
+  - id: skip-intro
+    title: "Intro videos"
+    sources:
+      - { type: steam-guide, url: "https://steamcommunity.com/sharedfiles/filedetails/?id=1234567890" }
+    values:
+      - id: skip
+        title: "Skip the intro videos"
+        status: reported
+        steps:
+          - ini_set:
+              file: "settings.ini"
+              values:
+                - { section: Startup, key: Intro, value: "0" }
+
+issues:
+  - id: crash-many-threads
+    title: "Crash at start on a PC with many logical processors"
+    when:
+      cpu.threads: { gt: 8, lte: 256 }
+      cpu.hybrid: false
+      os.build: { gte: 22000, lt: 99999 }
+    variants:
+      - id: limit-threads
+        status: verified
+        kind: fix
+        steps:
+          - cpu: { max_threads: 8, prefer: performance, single_l3: true, prefer_l3: largest, smt: false, mode: hard, exclude_first: core }
+        tradeoffs: ["The game uses at most 8 logical processors"]
+        sources:
+          - { type: steam-thread, url: "https://steamcommunity.com/app/4294967295/discussions/0/1234567890123456789/" }
+          - { type: repo, url: "https://github.com/invented-org/invented-notes" }
+      - id: no-first-cpu
+        status: reported
+        kind: enhancement
+        steps: [{ cpu: { exclude_first: thread, mode: soft, prefer: any } }]
+
+  - id: controller
+    title: "Controllers are not detected"
+    when: {}
+    variants:
+      - id: steam-input
+        status: unverified
+        kind: fix
+        steps: [{ steam_input: enable }]
+      - id: patch
+        status: reported
+        kind: fix
+        steps:
+          - { package: invented-loader }
+          - { package: invented-patch }
+
+  - id: black-screen
+    title: "Black screen on some graphics cards"
+    when:
+      gpu.vendor: amd
+      gpu.arch: [rdna2, rdna3]
+      gpu.integrated: false
+    checks:
+      - { runtime: vcredist-x86 }
+      - { runtime: directx-jun2010 }
+    variants:
+      - id: layers
+        status: reported
+        kind: fix
+        steps:
+          - compat_layer: { exe: "arena.exe", layers: [DISABLEDXMAXIMIZEDWINDOWEDMODE, HIGHDPIAWARE] }
+          - registry_set:
+              key: 'HKCU\Software\Invented Studio\Arena'
+              values:
+                - { name: Windowed, dword: 1 }
+                - { name: Seed, qword: "18446744073709551615" }
+                - { name: Lang, sz: en }
+                - { name: "", sz: default }
+
+  - id: hybrid-gpu
+    title: "The integrated graphics chip is used on a laptop"
+    when:
+      gpu.hybrid: true
+    variants:
+      - id: high-performance
+        status: reported
+        kind: fix
+        steps: [{ gpu_preference: { exe: "arena.exe", preference: high_performance } }]
+
+  - id: outdated-build
+    title: "Network and memory problems"
+    when:
+      os.build: { eq: 26100 }
+    variants:
+      - id: no-network
+        status: unverified
+        kind: fix
+        steps: [{ firewall_rule: { exe: "arena.exe", direction: out } }]
+      - id: laa
+        status: unverified
+        kind: fix
+        steps: [{ laa_patch: { exe: "arena_dx9.exe" } }]
+
+  - id: no-known-fix
+    title: "A problem without a known fix"
+    when: {}
+    variants: []
+
+tips:
+  launch_options: ["-windowed", "+vsync=0"]
+  notes:
+    - text: "Invented note without a source."
+    - text: "Invented note with a source."
+      source: { type: pcgw, url: "https://www.pcgamingwiki.com/wiki/Invented_Arena#Notes" }
+
+links:
+  pcgw: "Invented_Arena"

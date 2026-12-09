@@ -2189,3 +2189,6 @@ pub(crate) fn overlap(a: &[Object], b: &[Object]) -> bool {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod format_freeze;

@@ -1,0 +1,2737 @@
+{
+  "refused": [
+    {
+      "batch": 1,
+      "code": "0x00000000"
+    },
+    {
+      "batch": 1,
+      "code": "0x51000000"
+    },
+    {
+      "batch": 1,
+      "code": "0x53000000"
+    },
+    {
+      "batch": 1,
+      "code": "0x52f00000"
+    },
+    {
+      "batch": 1,
+      "code": "0xc0000005"
+    },
+    {
+      "batch": 1,
+      "code": "0x00000103"
+    },
+    {
+      "batch": 1,
+      "code": "0x52000000"
+    },
+    {
+      "batch": 1,
+      "code": "0x52100000"
+    },
+    {
+      "batch": 1,
+      "code": "0x52010001"
+    },
+    {
+      "batch": 1,
+      "code": "0x52100003"
+    },
+    {
+      "batch": 9,
+      "code": "0x52200001"
+    },
+    {
+      "batch": 1,
+      "code": "0x5200000a"
+    },
+    {
+      "batch": 1,
+      "code": "0x52000006"
+    },
+    {
+      "batch": 1,
+      "code": "0x52200100"
+    }
+  ],
+  "valid": [
+    {
+      "batch": 1,
+      "class": "Done",
+      "code": "0x52000002",
+      "ops": [
+        "After"
+      ],
+      "reason": null
+    },
+    {
+      "batch": 1,
+      "class": "Done",
+      "code": "0x52000001",
+      "ops": [
+        "Before"
+      ],
+      "reason": null
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x52110000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Usage"
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x52120000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "NotElevated"
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x52130000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "ImageFolder"
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x52140000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Build"
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x52150000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Request"
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x52160000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Index"
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x52170000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Topo"
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x52180000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Root"
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x52190000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Program"
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x521a0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "AntiCheat"
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x521b0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Ops"
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x521c0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "DuplicateName"
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x521d0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Firewall"
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x521e0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Internal"
+    },
+    {
+      "batch": 1,
+      "class": "Refused",
+      "code": "0x521f0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Busy"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52210000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Usage"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52210002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Usage"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52210001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Usage"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52220000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "NotElevated"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52220002",
+      "ops": [
+        "After"
+      ],
+      "reason": "NotElevated"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52220001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "NotElevated"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52230000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "ImageFolder"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52230002",
+      "ops": [
+        "After"
+      ],
+      "reason": "ImageFolder"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52230001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "ImageFolder"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52240000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Build"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52240002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Build"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52240001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Build"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52250000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Request"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52250002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Request"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52250001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Request"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52260000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Index"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52260002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Index"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52260001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Index"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52270000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Topo"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52270002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Topo"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52270001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Topo"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52280000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Root"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52280002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Root"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52280001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Root"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52290000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Program"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52290002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Program"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x52290001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Program"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522a0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "AntiCheat"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522a0002",
+      "ops": [
+        "After"
+      ],
+      "reason": "AntiCheat"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522a0001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "AntiCheat"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522b0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Ops"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522b0002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Ops"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522b0001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Ops"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522c0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "DuplicateName"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522c0002",
+      "ops": [
+        "After"
+      ],
+      "reason": "DuplicateName"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522c0001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "DuplicateName"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522d0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Firewall"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522d0002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Firewall"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522d0001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Firewall"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522e0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Internal"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522e0002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Internal"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522e0001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Internal"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522f0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Busy"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522f0002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Busy"
+    },
+    {
+      "batch": 1,
+      "class": "RolledBack",
+      "code": "0x522f0001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Busy"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52310000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Usage"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52310002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Usage"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52310001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Usage"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52320000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "NotElevated"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52320002",
+      "ops": [
+        "After"
+      ],
+      "reason": "NotElevated"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52320001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "NotElevated"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52330000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "ImageFolder"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52330002",
+      "ops": [
+        "After"
+      ],
+      "reason": "ImageFolder"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52330001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "ImageFolder"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52340000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Build"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52340002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Build"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52340001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Build"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52350000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Request"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52350002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Request"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52350001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Request"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52360000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Index"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52360002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Index"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52360001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Index"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52370000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Topo"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52370002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Topo"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52370001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Topo"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52380000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Root"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52380002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Root"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52380001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Root"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52390000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Program"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52390002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Program"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x52390001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Program"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523a0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "AntiCheat"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523a0002",
+      "ops": [
+        "After"
+      ],
+      "reason": "AntiCheat"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523a0001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "AntiCheat"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523b0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Ops"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523b0002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Ops"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523b0001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Ops"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523c0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "DuplicateName"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523c0002",
+      "ops": [
+        "After"
+      ],
+      "reason": "DuplicateName"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523c0001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "DuplicateName"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523d0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Firewall"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523d0002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Firewall"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523d0001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Firewall"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523e0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Internal"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523e0002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Internal"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523e0001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Internal"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523f0000",
+      "ops": [
+        "NotRun"
+      ],
+      "reason": "Busy"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523f0002",
+      "ops": [
+        "After"
+      ],
+      "reason": "Busy"
+    },
+    {
+      "batch": 1,
+      "class": "LeftOpen",
+      "code": "0x523f0001",
+      "ops": [
+        "Before"
+      ],
+      "reason": "Busy"
+    },
+    {
+      "batch": 8,
+      "class": "Done",
+      "code": "0x5200aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": null
+    },
+    {
+      "batch": 8,
+      "class": "Done",
+      "code": "0x52009e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": null
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x52110000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Usage"
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x52120000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "NotElevated"
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x52130000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "ImageFolder"
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x52140000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Build"
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x52150000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Request"
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x52160000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Index"
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x52170000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Topo"
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x52180000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Root"
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x52190000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Program"
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x521a0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "AntiCheat"
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x521b0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Ops"
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x521c0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "DuplicateName"
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x521d0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Firewall"
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x521e0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Internal"
+    },
+    {
+      "batch": 8,
+      "class": "Refused",
+      "code": "0x521f0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Busy"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52210000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Usage"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x5221aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Usage"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52219e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Usage"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52220000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "NotElevated"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x5222aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "NotElevated"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52229e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "NotElevated"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52230000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "ImageFolder"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x5223aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "ImageFolder"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52239e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "ImageFolder"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52240000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Build"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x5224aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Build"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52249e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Build"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52250000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Request"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x5225aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Request"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52259e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Request"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52260000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Index"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x5226aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Index"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52269e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Index"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52270000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Topo"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x5227aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Topo"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52279e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Topo"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52280000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Root"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x5228aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Root"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52289e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Root"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52290000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Program"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x5229aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Program"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x52299e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Program"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522a0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "AntiCheat"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522aaaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "AntiCheat"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522a9e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "AntiCheat"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522b0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Ops"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522baaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Ops"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522b9e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Ops"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522c0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "DuplicateName"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522caaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "DuplicateName"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522c9e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "DuplicateName"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522d0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Firewall"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522daaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Firewall"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522d9e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Firewall"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522e0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Internal"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522eaaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Internal"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522e9e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Internal"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522f0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Busy"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522faaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Busy"
+    },
+    {
+      "batch": 8,
+      "class": "RolledBack",
+      "code": "0x522f9e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Busy"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52310000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Usage"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x5231aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Usage"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52319e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Usage"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52320000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "NotElevated"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x5232aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "NotElevated"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52329e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "NotElevated"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52330000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "ImageFolder"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x5233aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "ImageFolder"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52339e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "ImageFolder"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52340000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Build"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x5234aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Build"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52349e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Build"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52350000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Request"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x5235aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Request"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52359e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Request"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52360000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Index"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x5236aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Index"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52369e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Index"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52370000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Topo"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x5237aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Topo"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52379e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Topo"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52380000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Root"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x5238aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Root"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52389e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Root"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52390000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Program"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x5239aaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Program"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x52399e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Program"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523a0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "AntiCheat"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523aaaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "AntiCheat"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523a9e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "AntiCheat"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523b0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Ops"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523baaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Ops"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523b9e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Ops"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523c0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "DuplicateName"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523caaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "DuplicateName"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523c9e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "DuplicateName"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523d0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Firewall"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523daaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Firewall"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523d9e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Firewall"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523e0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Internal"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523eaaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Internal"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523e9e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Internal"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523f0000",
+      "ops": [
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun",
+        "NotRun"
+      ],
+      "reason": "Busy"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523faaaa",
+      "ops": [
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After",
+        "After"
+      ],
+      "reason": "Busy"
+    },
+    {
+      "batch": 8,
+      "class": "LeftOpen",
+      "code": "0x523f9e79",
+      "ops": [
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After",
+        "Foreign",
+        "Before",
+        "After"
+      ],
+      "reason": "Busy"
+    }
+  ]
+}

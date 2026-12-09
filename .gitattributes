@@ -7,3 +7,5 @@
 # Signed index fixtures: the signature covers the exact bytes (ADR 0024).
 *.sig binary
 tests/fixtures/index/*.json -text
+# Frozen format fixtures (ADR 0034): byte-exact, never normalised.
+tests/fixtures/*/frozen-1/** -text

@@ -1,0 +1,9 @@
+rerun-result 1
+profile=0123456789abcdef0123456789abcdef
+time=1762600000
+rule=skipped:topology_invalid
+cpu=none
+priority=none
+check=none
+start=created
+rule_child=none

@@ -1,0 +1,11 @@
+rerun-result 1
+profile=0123456789abcdef0123456789abcdef
+time=1762600000
+rule=skipped:cpu_sets_failed:5
+cpu=none
+priority=none
+check=none
+start=created
+rule_child=none
+method=watch
+priority_restore=failed:1314

@@ -1,0 +1,27 @@
+# INVENTED test data for the frozen format-1 index (docs/adr/0034-format-freeze.md): no real tool, URL or hash.
+# A plugin-style package with a dependency, a supported-executable list and INI options of every default type.
+format: 1
+id: invented-patch
+name: Invented Patch
+status: active
+tier: established
+source:
+  repo: "https://github.com/invented-org/invented-patch"
+  release: "https://github.com/invented-org/invented-patch/releases/download/v1.1/invented-patch.zip"
+version: "1.1"
+sha256: "456C6A71F211050A7FCD99197FD2E53FFE59A6BF2516908934518DE4B6EBDD2E"
+license: "LicenseRef-NoLicense-UpstreamRelease"
+arch: [x86]
+requires: [invented-loader]
+slots: []
+supports_exe_sha1:
+  - "400A050B1857AFE10E271F0AA8D90CD454F7F469"
+  - "A46117A8B71D8C1F6A51A0CC632D0385C0A6C15C"
+  - "C43928BFE73DD5B88E0824729844C62EC88C628A"
+files:
+  - { from: "invented-patch.asi", to: "scripts/invented-patch.asi", sha256: "4D5ABE7BCD66ADFE4E05EA346D97C14D4FFD7304446F2FA6880BA3EF8F990969" }
+  - { from: "invented-patch.ini", to: "scripts/invented-patch.ini", sha256: "BC11D2CEE2AD3F976BE6F3A7A9C4CCC3CA3F6B967E7959092A5FD83CCB529375", config: true }
+options:
+  skip_intros:     { ini: { file: "scripts/invented-patch.ini", section: "Patch", key: "SkipIntroVideos" }, default: 0 }
+  show_overlay:    { ini: { file: "scripts/invented-patch.ini", section: "Patch", key: "ShowOverlay" }, default: false, kind: enhancement }
+  keyboard_layout: { ini: { file: "scripts/invented-patch.ini", section: "Patch", key: "KeyboardLayout" }, default: "qwertz", kind: fix }

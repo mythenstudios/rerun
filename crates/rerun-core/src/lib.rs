@@ -31,6 +31,8 @@ pub mod escape;
 pub mod exec;
 pub mod flow;
 mod fold;
+#[cfg(test)]
+mod freeze;
 pub mod hw;
 pub mod journal;
 pub mod path;

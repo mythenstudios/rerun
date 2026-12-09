@@ -1,0 +1,43 @@
+{
+ "_comment": "Frozen path corpus (ADR 0034, ADR 0019 'Format freeze'). RelPath::parse and RootPath::new are one parser for every op kind of a recorded head, the executable names of CompatLayers and GpuPreference slots included, so tightening one (an accepted case refused) or loosening one (a refused case accepted) is a format change. This is not the parity corpus of tests/fixtures/paths.json (schema parity); this one guards recorded heads and never changes.",
+ "rel_accepted": [
+  "game.exe", "scripts/EaglePatchAC1.asi", "Data\\sub\\file.ini", "a.b.c", ".hidden", "a..b",
+  "CONFIG.ini", "CONSOLE.dat", "CONIN.txt", "COM10.txt", "LPT.log", "nul_driver.dll", "x~y", "$data.bin",
+  "über.txt", "my file.txt", "Straße/ß.ini", "Ελληνικά.txt", "日本語.dat", "a b/c d.dll", "dxvk/x64/d3d11.dll"
+ ],
+ "rel_generated": [
+  {"unit": "a", "count": 240, "accepted": true},
+  {"unit": "a", "count": 241, "accepted": false},
+  {"unit": "ü", "count": 240, "accepted": true},
+  {"unit": "ü", "count": 241, "accepted": false}
+ ],
+ "rel_refused": [
+  "", "..", ".", "a/../b", "a\\..\\b", "a/./b", "./a", "../a", "a//b", "a/", "a\\",
+  "/abs", "\\abs", "C:\\x.exe", "C:x", "c:/x",
+  "\\\\server\\share", "\\\\?\\C:\\x", "\\\\.\\pipe\\x", "\\\\?\\UNC\\s\\x",
+  "game.exe:stream", "game.exe:stream:$DATA", "a:b", "file:stream",
+  "CON", "con.txt", "Con", "PRN", "AUX", "AUX .txt", "NUL", "NUL.tar.gz", "COM1", "COM1.txt", "com9.log", "LPT1", "LPT0", "LPT¹.log", "COM³", "CONIN$", "CONOUT$", "conout$.txt", "CLOCK$", "dir/NUL/x", "dir\\COM1.txt",
+  "file.", "file ", "dir./x", "dir /x", " lead", "a. /b",
+  "a<b", "a>b", "a|b", "a?b", "a*b", "a\"b",
+  "PROGRA~1/x", "GAME~2.EXE",
+  "a\u0001b", "tab\there", "del\u007fx", "c1\u0085x",
+  "a\u202egnp.exe", "d3d9\u200b.dll", "\ufeffx", "a\u00a0b", "x\u2215y", "a\u00adb"
+ ],
+ "root_accepted": [
+  {"input": "D:\\Games\\G", "normalized": "D:\\Games\\G"},
+  {"input": "d:/games/g", "normalized": "D:\\games\\g"},
+  {"input": "D:\\Games\\G\\", "normalized": "D:\\Games\\G"},
+  {"input": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\G", "normalized": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\G"},
+  {"input": "E:\\SteamLibrary\\steamapps\\common\\über", "normalized": "E:\\SteamLibrary\\steamapps\\common\\über"}
+ ],
+ "root_refused": [
+  "", "D:", "D:\\", "D:/", "G", "relative\\path", "D:relative", "\\Games\\G",
+  "\\\\server\\share\\G", "\\\\?\\D:\\Games", "\\\\.\\D:\\x", "\\\\?\\UNC\\s\\x",
+  "D:\\Games\\..\\x", "D:\\a\\.\\b", "D:\\Games\\..",
+  "D:\\Games\\CON", "D:\\Games\\COM1.txt", "D:\\Games\\NUL",
+  "D:\\Games\\g:ads", "D:\\Games\\file.", "D:\\Games\\file ", "D:\\Games\\a<b", "D:\\Games\\PROGRA~1",
+  "D:\\Games\\a//b"
+ ],
+ "exe_slot_accepted": ["game.exe", "bin\\Game.EXE", "bin/x64/Game.exe", "über.exe", "CONFIG.exe"],
+ "exe_slot_refused": ["CON.exe", "bin\\NUL.exe", "COM1.txt.exe", "game.exe:stream", "..\\game.exe", "\\abs\\game.exe", "C:\\game.exe", "game.exe.", "game.exe ", "a..\\..\\b.exe"]
+}

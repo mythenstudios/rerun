@@ -403,3 +403,6 @@ Plan `P5-CPUMAP` with the user decisions of 2026-11-27 (D1 a, D2 b, and the lead
 
 ### Tests
 [F] `cpu/pick/tests.rs` (stream, mutation per field, resolve, random topologies), `tests/cpu_layout.rs` (pinned values), the codec (the pick golden, every refusal, formats 1 and 2, mutations; every existing golden unchanged), the result codec (`layout_changed`), the shim (`run/pick_tests.rs`, `watch_tests.rs`: `direct` and `watch` with a pick, `layout_changed` after a topology swap, the defensive refusals), the Topo engine (LO17). The fixture `ryzen9-5950x-smt-off.json` adds its lines to `select.golden` (no existing line changed). [DEV] fingerprint stability and a pick on a real game (docs/09, D-1).
+
+## Amendment R5 (2026-12-09): the formats are frozen by fixture
+Launch profile formats 1, 2 and 3 (the reader takes all three, the writer writes 3) and the result file format 1 now have byte-exact fixtures (`tests/fixtures/profile/frozen-1/`, `tests/fixtures/launch-result/frozen-1/`) and a test (`rerun-proto/tests/format_freeze.rs`) that every future build must keep passing; a new profile key is profile format 4, a new result reason stays additive (ADR 0034, "Extension points"). The layout fingerprint procedure v1 stays pinned by `rerun-core/tests/cpu_layout.rs`.

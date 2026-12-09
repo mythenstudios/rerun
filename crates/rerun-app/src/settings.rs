@@ -328,3 +328,6 @@ pub fn at_start(env: flow::Env<'_>) -> Memo {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod format_freeze;
