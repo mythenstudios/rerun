@@ -2,10 +2,11 @@
   Windows Sandbox configuration for the Rerun sandbox tests (docs/09-testing.md, tier 3).
 
   Do not double-click this file as it is: Windows Sandbox needs absolute host paths and has no
-  variables. Run scripts/sandbox-launch.ps1, which builds the test binary, fills in the three
-  paths below (the placeholders @REPO@) and starts the Sandbox. To use the file by hand,
-  replace @REPO@ with the absolute path of your checkout, after `scripts/sandbox-launch.ps1
-  -StageOnly` has put the test binary into target\sandbox\bin.
+  variables. Run scripts/sandbox-launch.ps1, which builds the test binary, fills in the
+  placeholders (@REPO@ in the four paths below, @RUNARGS@ in the logon command) and starts the
+  Sandbox. To use the file by hand, replace @REPO@ with the absolute path of your checkout, after
+  `scripts/sandbox-launch.ps1 -StageOnly` has put the test binary into target\sandbox\bin, and
+  @RUNARGS@ with nothing (the full suite) or ` -Guided` (the short guided check, docs/09).
 
   No network, no clipboard, no audio/video, no GPU: the tests need none of it. Only the test
   binary, the runner and an optional tools folder (Procmon64.exe, supplied by you; the
@@ -42,6 +43,6 @@
     </MappedFolder>
   </MappedFolders>
   <LogonCommand>
-    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\sandbox\scripts\sandbox-run.ps1</Command>
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\sandbox\scripts\sandbox-run.ps1@RUNARGS@</Command>
   </LogonCommand>
 </Configuration>

@@ -4,12 +4,13 @@
 #
 #   powershell -File scripts/sandbox-launch.ps1             # build, stage, start the Sandbox
 #   powershell -File scripts/sandbox-launch.ps1 -StageOnly  # build and stage only
+#   powershell -File scripts/sandbox-launch.ps1 -Guided     # the short guided check (docs/09)
 #
 # This builds only; it never runs the ignored tests on the host (they refuse here anyway).
 # Optional: put Procmon64.exe (Sysinternals, downloaded by you; nothing is committed) into
 # target\sandbox\tools; the layer probes use it when present.
 
-param([switch]$StageOnly)
+param([switch]$StageOnly, [switch]$Guided)
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -104,7 +105,7 @@ if (Test-Path -LiteralPath (Join-Path $tools 'Procmon64.exe')) { Write-Host 'Pro
 if ($StageOnly) { return }
 
 $template = Get-Content -LiteralPath (Join-Path $repo 'scripts\sandbox-test.wsb') -Raw
-$wsb = $template.Replace('@REPO@', [Security.SecurityElement]::Escape($repo))
+$wsb = $template.Replace('@REPO@', [Security.SecurityElement]::Escape($repo)).Replace('@RUNARGS@', $(if ($Guided) { ' -Guided' } else { '' }))
 $resolved = Join-Path $root 'sandbox-test.resolved.wsb'
 Set-Content -LiteralPath $resolved -Value $wsb -Encoding UTF8
 if (-not (Get-Command WindowsSandbox.exe -ErrorAction SilentlyContinue)) {

@@ -28,9 +28,17 @@
 # elevated administrator (the elevated pass: only the refusal of plan, user decision E3).
 # With -Ci there is no UAC restart, no probes, no Explorer window and no pause, and the guard
 # also accepts the CI accounts.
+#
+# -Guided (Windows Sandbox only, never with -Ci; docs/09 "Guided check run"): the short hand run
+# of two open checks. It keeps the UAC restart and the layer probes (SB-L6 needs the non-elevated
+# session), skips the CLI round trip, the Rust tests and the install cases, then, in a console of
+# its own whose WINDOW TITLE holds the current instruction, runs sandbox-layers-dump.ps1 -Guided
+# (SB-L1 reduced to the two tokens on the add allowlist) and the CN-3 guest check (rerun.exe
+# system --cpus and --cpu-dump). The verdict is out\guided-summary.txt (PASS or FAIL per check).
 param(
     [switch]$Ci,
     [switch]$CliOnly,
+    [switch]$Guided,
     [string]$Out = 'C:\sandbox\out'
 )
 
@@ -48,7 +56,16 @@ if (-not (Test-Here)) {
     Write-Error "refusing to run: not the Windows Sandbox account and its mapped LogonCommand, nor the CI accounts with -Ci (USERNAME=$env:USERNAME, script $PSCommandPath, ci=$Ci)"
     exit 2
 }
+if ($Ci -and $Guided) {
+    Write-Error 'refusing to run: -Guided is for the Windows Sandbox only, not for -Ci'
+    exit 2
+}
 if ($Ci) { $env:RERUN_CI_SANDBOX = '1' }
+if ($Guided) {
+    $Host.UI.RawUI.WindowTitle = 'Rerun Sandbox check: about 8 minutes in total. Do nothing until a window asks you to click.'
+    Write-Host 'Rerun guided check: about 8 minutes in total (boot and one automatic restart of the Sandbox about 3, automatic probes about 2, your clicks about 3).'
+    Write-Host 'Nothing to do now. After the restart a new window shows what to click in its title.'
+}
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
 # Runs a native command with stderr merged into the output as plain text; sets $script:NativeExit.
@@ -66,6 +83,99 @@ $status = Join-Path $out 'status.txt'
 function Status([string]$s) {
     Add-Content -LiteralPath $status -Value "$(Get-Date -Format 'HH:mm:ss') $s"
     Write-Host $s
+}
+
+# ---- -Guided: the checks and their verdict ---------------------------------------------------
+function Set-Title([string]$t) { $Host.UI.RawUI.WindowTitle = $t }
+
+# SB-L6 (automatic part of S5): reads the section of probe-layers.md the probe wrote just before.
+# It counts only in a non-elevated session; every row must launch without 740 and hold its tokens
+# in __COMPAT_LAYER (case-insensitive: Windows writes mixed case).
+function Get-Sbl6Verdict {
+    $f = Join-Path $out 'probe-layers.md'
+    if (-not (Test-Path -LiteralPath $f)) { return @('FAIL', 'probe-layers.md is missing (the probes did not run)') }
+    $lines = @(Get-Content -LiteralPath $f)
+    $start = -1
+    for ($n = 0; $n -lt $lines.Count; $n++) { if ($lines[$n] -like '## SB-L6*') { $start = $n; break } }
+    if ($start -lt 0) { return @('FAIL', 'probe-layers.md has no SB-L6 section') }
+    $elev = ''
+    $rows = @()
+    for ($n = $start + 1; $n -lt $lines.Count -and $lines[$n] -notlike '## *'; $n++) {
+        if ($lines[$n] -match 'session elevated: (\w+)') { $elev = $Matches[1] }
+        if ($lines[$n] -match '^\| `([^`]+)` \| (x86|x64) \| (.*) \|$') { $rows += , @($Matches[1], $Matches[2], $Matches[3]) }
+    }
+    if ($elev -ne 'False') { return @('FAIL', "the session was elevated ($elev), so the result does not count") }
+    if ($rows.Count -ne 8) { return @('FAIL', "expected 8 rows (4 token sets x x86/x64), found $($rows.Count)") }
+    foreach ($r in $rows) {
+        if ($r[2] -notmatch '^launched; __COMPAT_LAYER set: (.*)$') { return @('FAIL', "row [$($r[0])] on $($r[1]): $($r[2])") }
+        $set = @($Matches[1].Trim() -split '\s+')
+        foreach ($tok in (($r[0] -replace '^~\s*', '') -split '\s+')) {
+            if ($set -notcontains $tok) { return @('FAIL', "row [$($r[0])] on $($r[1]): __COMPAT_LAYER is '$($set -join ' ')', token $tok missing") }
+        }
+    }
+    return @('PASS', '8 rows (4 token sets, x86 and x64, non-elevated): launched without 740, __COMPAT_LAYER holds the tokens')
+}
+
+# CN-3 guest check: the release rerun.exe in a Hyper-V guest. Saves cn3-cpus.txt and
+# cn3-cpu-dump.json (raw stdout, a candidate fixture marked measured; the lead reviews it).
+function Get-GuestVerdicts {
+    $rerun = 'C:\sandbox\bin\rerun.exe'
+    if (-not (Test-Path -LiteralPath $rerun)) { return @(, @('FAIL', 'CN-3 system --cpus', "rerun.exe missing: $rerun")) }
+    $ErrorActionPreference = 'Continue'
+    $cpus = @(& $rerun system --cpus 2>&1 | ForEach-Object { "$_" })
+    $c1 = $LASTEXITCODE
+    $dumpOut = (& $rerun system --cpu-dump 2>$null | Out-String)
+    $c2 = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    Set-Content -LiteralPath (Join-Path $out 'cn3-cpus.txt') -Value $cpus -Encoding UTF8
+    [IO.File]::WriteAllText((Join-Path $out 'cn3-cpu-dump.json'), $dumpOut, (New-Object Text.UTF8Encoding($false)))
+    $res = @()
+    $names = @($cpus | Where-Object { $_ -match '^\s*names: ' }) | Select-Object -First 1
+    if ($c1 -ne 0) { $res += , @('FAIL', 'CN-3 system --cpus', "exit code $c1 (expected 0)") }
+    elseif ("$names".Trim() -ne 'names: neutral (virtual machine)') { $res += , @('FAIL', 'CN-3 system --cpus', "names line was '$("$names".Trim())' (expected 'names: neutral (virtual machine)')") }
+    else { $res += , @('PASS', 'CN-3 system --cpus', 'exit 0, "names: neutral (virtual machine)"') }
+    $hv = $null
+    try { $hv = ($dumpOut | ConvertFrom-Json).cpuid.hypervisor } catch { }
+    if ($c2 -ne 0) { $res += , @('FAIL', 'CN-3 system --cpu-dump', "exit code $c2 (expected 0)") }
+    elseif ($hv -ne $true) { $res += , @('FAIL', 'CN-3 system --cpu-dump', "stdout is not JSON with cpuid.hypervisor = true (saw '$hv'); see cn3-cpu-dump.json") }
+    else { $res += , @('PASS', 'CN-3 system --cpu-dump', 'exit 0, JSON with cpuid.hypervisor = true, saved as cn3-cpu-dump.json') }
+    return $res
+}
+
+function Invoke-GuidedChecks {
+    $sum = New-Object System.Collections.Generic.List[string]
+    $sum.Add("Rerun guided check: build $build, $(Get-Date -Format o), session elevated=$elevated")
+    $sum.Add('')
+    $all = $true
+    $l6 = Get-Sbl6Verdict
+    $sum.Add("$($l6[0]) S5 SB-L6 (automatic): $($l6[1])")
+    if ($l6[0] -ne 'PASS') { $all = $false }
+    foreach ($g in (Get-GuestVerdicts)) {
+        $sum.Add("$($g[0]) $($g[1]): $($g[2])")
+        if ($g[0] -ne 'PASS') { $all = $false }
+    }
+    Set-Title 'Rerun Sandbox check: automatic parts done. A second window asks for two clicks in the Properties dialog.'
+    # SB-L1 in a console of its own (a visible window with the instruction in its title).
+    $l1json = Join-Path $out 'guided-l1.json'
+    Remove-Item -LiteralPath $l1json -ErrorAction SilentlyContinue
+    Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Wait -ArgumentList @(
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\sandbox\scripts\sandbox-layers-dump.ps1', '-Guided', '-Out', $out) | Out-Null
+    if (Test-Path -LiteralPath $l1json) {
+        $l1 = Get-Content -LiteralPath $l1json -Raw | ConvertFrom-Json
+        foreach ($st in @($l1.steps)) {
+            $v = if ($st.pass) { 'PASS' } else { 'FAIL' }
+            $sum.Add("$v S5 SB-L1 $($st.step) (fixture row $($st.fixture_row)): expected '$($st.expected)', saw '$($st.seen)'")
+            if (-not $st.pass) { $all = $false }
+        }
+    } else {
+        $sum.Add('FAIL S5 SB-L1: the guided part wrote no guided-l1.json')
+        $all = $false
+    }
+    $sum.Add('')
+    $sum.Add($(if ($all) { 'RESULT: PASS' } else { 'RESULT: FAIL' }))
+    Set-Content -LiteralPath (Join-Path $out 'guided-summary.txt') -Value $sum -Encoding UTF8
+    $sum | ForEach-Object { Write-Host $_ }
+    Set-Title $(if ($all) { 'Rerun Sandbox check: PASS. Nothing more to do; close the Sandbox.' } else { 'Rerun Sandbox check: FAIL. Details in guided-summary.txt; close the Sandbox.' })
 }
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -114,15 +224,20 @@ $err = ''
 # P2-13 (user decision E7 a), P3-3e: the CLI round trip and the launch_method round trip with the release rerun.exe, before the tests
 # (its own game folder and registry key; a test that fails cannot block it).
 $cli = $null
-Status 'CLI round trip and launch_method round trip (cli.log)'
-try {
-    $cli = &'C:\sandbox\scripts\sandbox-cli.ps1' -Out $out -Elevated $elevated -Ci:$Ci
-} catch {
-    $cli = [ordered]@{ error = "$_"; expected = $false }
-    Write-Host "CLI round trip failed: $_"
+if ($Guided) {
+    Status 'guided run: the CLI round trip is skipped'
+} else {
+    Status 'CLI round trip and launch_method round trip (cli.log)'
+    try {
+        $cli = &'C:\sandbox\scripts\sandbox-cli.ps1' -Out $out -Elevated $elevated -Ci:$Ci
+    } catch {
+        $cli = [ordered]@{ error = "$_"; expected = $false }
+        Write-Host "CLI round trip failed: $_"
+    }
 }
 try {
-    if ($CliOnly) { $code = 0; Status "sandbox tests skipped (-CliOnly: the elevated pass checks only the refusal of plan)" }
+    if ($Guided) { $code = 0; Status 'sandbox tests skipped (-Guided)' }
+    elseif ($CliOnly) { $code = 0; Status "sandbox tests skipped (-CliOnly: the elevated pass checks only the refusal of plan)" }
     else {
     if (-not (Test-Path -LiteralPath $exe)) { throw "test binary missing: $exe (run scripts/sandbox-launch.ps1 on the host)" }
     $env:RERUN_SANDBOX = '1'
@@ -145,12 +260,14 @@ try {
 # %LOCALAPPDATA%\Rerun; the earlier data folder is moved aside first). Elevated (pass 2) only the
 # refusal (I9). Results in install.log and result.json "install".
 $install = $null
-try {
-    Status 'install and uninstall cases (install.log)'
-    $install = &'C:\sandbox\scripts\sandbox-install.ps1' -Out $out -Elevated $elevated -Ci:$Ci
-} catch {
-    $install = [ordered]@{ error = "$_"; expected = $false }
-    Write-Host "install cases failed: $_"
+if (-not $Guided) {
+    try {
+        Status 'install and uninstall cases (install.log)'
+        $install = &'C:\sandbox\scripts\sandbox-install.ps1' -Out $out -Elevated $elevated -Ci:$Ci
+    } catch {
+        $install = [ordered]@{ error = "$_"; expected = $false }
+        Write-Host "install cases failed: $_"
+    }
 }
 # result.json is always written (every step above catches its own failure).
 & {
@@ -177,6 +294,9 @@ try {
 # Facts for the compatibility layer (P2-11): a failure here never changes the test result.
 if (-not $Ci) { Status 'layer probes (probe-layers.md)' }
 if (-not $Ci) { try { & 'C:\sandbox\scripts\sandbox-probe-layers.ps1' -Out $out } catch { Write-Host "probe failed: $_" } }
+
+# -Guided: the guided checks and their verdict (functions below), after the probes of SB-L6.
+if ($Guided) { try { Invoke-GuidedChecks } catch { Write-Host "guided checks failed: $_"; Add-Content -LiteralPath (Join-Path $out 'guided-summary.txt') -Value "FAIL guided run: $_" } }
 Write-Host ''
 Status "done: exit code $code, $passed passed, $failed failed, elevated=$elevated $note"
 # A visible end in the Sandbox too: an Explorer window on the results (not in CI).
