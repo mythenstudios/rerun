@@ -62,6 +62,8 @@ if ($Ci -and $Guided) {
 }
 if ($Ci) { $env:RERUN_CI_SANDBOX = '1' }
 if ($Guided) {
+    # The layer probes refuse without it; the full run sets it only before the tests it skips.
+    $env:RERUN_SANDBOX = '1'
     $Host.UI.RawUI.WindowTitle = 'Rerun Sandbox check: about 8 minutes in total. Do nothing until a window asks you to click.'
     Write-Host 'Rerun guided check: about 8 minutes in total (boot and one automatic restart of the Sandbox about 3, automatic probes about 2, your clicks about 3).'
     Write-Host 'Nothing to do now. After the restart a new window shows what to click in its title.'
