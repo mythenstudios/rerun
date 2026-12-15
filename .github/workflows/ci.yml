@@ -51,7 +51,8 @@ jobs:
     runs-on: windows-latest
     # A hung test ends the job with its log instead of running for the 6 hours GitHub allows
     # (2026-12-15: the first run on 1.100.1 stopped in the rerun-core tests; not reproducible locally).
-    timeout-minutes: 60
+    # 90, not 60: a run with an empty cache (a new toolchain or Cargo.lock) took 47 minutes.
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
