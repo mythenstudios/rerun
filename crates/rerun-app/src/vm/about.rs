@@ -11,7 +11,7 @@ use crate::text::{Lang, Msg, t};
 /// About Rerun.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AboutVm {
-    /// "Rerun · by Mythen Studios 0.1.0".
+    /// "Rerun · by Mythen Studios 1.0.0".
     pub version: String,
     /// The copyright line.
     pub copyright: String,

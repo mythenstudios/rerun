@@ -11,7 +11,7 @@ Rerun detects your installed PC games and applies the compatibility fixes they n
 - Fixes only apply when they match your GPU, CPU and Windows build.
 - Only original, verified sources. Pinned versions, checked hashes.
 
-**Status:** the first public beta (`0.1.0-beta.1`) is being prepared; until then only a private, unsigned alpha exists, built by the developer for his own machine. See [`docs/08-roadmap.md`](docs/08-roadmap.md).
+**Status:** the first public beta (`1.0.0-beta.1`) is being prepared; until then only a private, unsigned alpha exists, built by the developer for his own machine. See [`docs/08-roadmap.md`](docs/08-roadmap.md).
 
 ## What it does
 

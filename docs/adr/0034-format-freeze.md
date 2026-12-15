@@ -8,9 +8,9 @@ Rerun writes files that a later Rerun must read, and it reads files that another
 ## Decision
 
 ### 1. Inventory
-Every format Rerun writes to disk or reads from another process. "Frozen fixture" is a folder below `tests/fixtures/`, "frozen-1" meaning format 1 as of the first release. "In 0.1.0-beta.1" is whether the first release writes or reads it.
+Every format Rerun writes to disk or reads from another process. "Frozen fixture" is a folder below `tests/fixtures/`, "frozen-1" meaning format 1 as of the first release. "In 1.0.0-beta.1" is whether the first release writes or reads it.
 
-| Format | Where | Version (constant) | Codec | Frozen fixture | Test (`format_freeze`) | In 0.1.0-beta.1 |
+| Format | Where | Version (constant) | Codec | Frozen fixture | Test (`format_freeze`) | In 1.0.0-beta.1 |
 |---|---|---|---|---|---|---|
 | Plan (stored plan, journal head) | `<AppDir>\plans\<sha256>.json`, `journal\<txn>\head.json` | 1 (`plan::FORMAT`) | `serde_json`, `deny_unknown_fields`, one written form (decode re-encodes and compares), `Rules::Current` / `Rules::Recorded` | `plan/frozen-1/*.json` + `*.sha256` | `plan::format_freeze` (`frozen_plans_*`, `every_*_is_covered`, `an_unknown_*`, `the_path_corpus_*`, `the_executable_names_*`) | yes |
 | Journal record | `journal\<txn>\NNNN.json` | 1 (`journal::record::FORMAT`) | same, `format` read first, `n` and `head` checked | `journal/frozen-1/<txn>/NNNN.json` (five transactions) | `journal::format_freeze` (`frozen_transactions_load_*`, `frozen_records_*`, `every_record_kind_*`, `an_unknown_format_*`) | yes |

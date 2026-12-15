@@ -13,7 +13,7 @@
 # script stops before building anything.
 #
 # Steps (each named in the window title):
-#  1. Checks: not elevated, 64-bit; the version in Cargo.toml is 0.1.0-alpha.N; with -Key the
+#  1. Checks: not elevated, 64-bit; the version in Cargo.toml is 1.0.0-alpha.N; with -Key the
 #     tracked sources (crates, Cargo.*, topos, packages, packaging, this script) are committed
 #     and a release key is compiled in (catalog/key.rs RELEASE_KEYS; until P5-13a the slots are
 #     empty and the release rerun.exe would refuse every index, so -Key stops here).
@@ -313,7 +313,7 @@ try {
     $vm = [regex]::Match($cargoToml, '(?ms)^\[workspace\.package\]\r?\n(?:#[^\n]*\n)*version = "([^"]+)"')
     if (-not $vm.Success) { Fail 'the version of [workspace.package] not found in Cargo.toml' }
     $version = $vm.Groups[1].Value
-    if ($version -notmatch '^0\.1\.0-alpha\.[1-9][0-9]*$') { Fail "the version is $version, not 0.1.0-alpha.N (Cargo.toml)" }
+    if ($version -notmatch '^1\.0\.0-alpha\.[1-9][0-9]*$') { Fail "the version is $version, not 1.0.0-alpha.N (Cargo.toml)" }
 
     Push-Location $repo
     try {

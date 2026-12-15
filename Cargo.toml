@@ -3,13 +3,14 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-# The unsigned alpha (P5-13, user decision U9 a): 0.1.0-alpha.N, raised with each alpha build
-# that leaves the developer machine; 0.1.0 is the first release (A6).
-version = "0.1.0-alpha.1"
+# The unsigned alpha (P5-13, user decision U9 a): 1.0.0-alpha.N, raised with each alpha build
+# that leaves the developer machine; the first public release (A6) is 1.0.0-beta.1, then 1.0.0
+# (user 2026-12-15: 1.0.0 instead of 0.1.0).
+version = "1.0.0-alpha.1"
 edition = "2024"
 rust-version = "1.99"
 authors = ["Mythen Studios"]
-# Code: GPL-3.0-or-later. Topos/packages (data) will be licensed separately.
+# Code: GPL-3.0-or-later. Topos/packages (data): CC0-1.0 (LICENSES/CC0-1.0.txt).
 license = "GPL-3.0-or-later"
 repository = "https://github.com/mythenstudios/rerun"
 publish = false
