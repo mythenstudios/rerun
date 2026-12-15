@@ -46,15 +46,15 @@ The anti-cheat markers (`detect::exe::anti_cheat::MARKERS`, P4-4, user decision 
 
 | System | Marker | Source |
 |---|---|---|
-| `easy-anti-cheat` | folder `EasyAntiCheat` | TODO (no vendor source yet; already on the walk's skip list, ADR 0014) |
-| `easy-anti-cheat` | folder `EasyAntiCheat_EOS` | TODO (no vendor source yet) |
-| `easy-anti-cheat` | file `start_protected_game.exe` | https://redpoint-games-docs.pages.dev/docs/setup/networking/anticheat (third-party plugin documentation; to be replaced by Epic's own documentation once found) |
+| `easy-anti-cheat` | folder `EasyAntiCheat` | https://dev.epicgames.com/docs/epic-online-services/trust-and-safety/anti-cheat-interfaces/anti-cheat-interfaces (Epic's "Windows 'dist' Subdirectory Structure" lists `<GameRoot>` with `EasyAntiCheat` holding `Settings.json`; also on the walk's skip list, ADR 0014) |
+| `easy-anti-cheat` | folder `EasyAntiCheat_EOS` | https://www.epicgames.com/help/en-US/fortnite-battle-royale-c-202300000001636/technical-support-c-202300000001719/how-do-i-install-easy-anti-cheat-on-my-computer-to-play-fortnite-a202300000010358 (Epic Games support, Fortnite: "find the EasyAntiCheat_EOS folder in your Fortnite install directory") |
+| `easy-anti-cheat` | file `start_protected_game.exe` | https://dev.epicgames.com/docs/epic-online-services/trust-and-safety/anti-cheat-interfaces/anti-cheat-interfaces (Epic's "Anti-Cheat Bootstrapper" is `start_protected_game.exe`; the `dist` layout puts it directly in `<GameRoot>`) |
 | `battleye` | folder `BattlEye` | https://www.battleye.com/support/faq/ ("the "BattlEye" folder in your game directory") |
 | `punkbuster` | folder `PunkBuster` | developer-machine dump, ADR 0014 amendment 2026-11-05 |
 | `punkbuster` | folder `pb` | https://www.pbbans.com/info-center-pbsetup.html ("the game PB folder") |
-| `gameguard` | folder `GameGuard` | TODO (no vendor source yet) |
-| `xigncode` | folder `XIGNCODE` | TODO (no vendor source yet) |
-| `ea-anticheat` | file `EAAntiCheat.GameServiceLauncher.exe` | TODO (no vendor source yet) |
+| `gameguard` | folder `GameGuard` | https://gameguardfaq.nprotect.com/eng/con_01_4.html (nProtect GameGuard FAQ: "Delete GameGuard folder inside the installed game folder") |
+| `xigncode` | folder `XIGNCODE` | https://faq.wellbia.com/index_en.html (Wellbia XIGNCODE FAQ: "a compressed copy of the entire xigncode folder"; written lowercase there, the match is case-insensitive) |
+| `ea-anticheat` | file `EAAntiCheat.GameServiceLauncher.exe` | https://help.ea.com/en-us/help/pc/ea-anticheat/ (EA Help: "isn't blocking EAAntiCheat.GameService.exe or EAAntiCheat.GameServiceLauncher.exe"; the same page: the EA Javelin anticheat files are visible in the game's folder) |
 
 The graphics preference values (`policy::registry::gpu_pref`, ADR 0018 amendment P4-11) follow the same standard. `GpuPreference` `0` (let Windows decide), `1` (power saving), `2` (high performance) and the pair `AutoHDREnable` come from Microsoft Q&A and Kapil Arya, "Set Graphics Preference for Apps in Windows 11" (checked 2026-11-05, `03b-gpu-display.md` "Sources"); the digits and `SwapEffectUpgradeEnable` are confirmed by the dump of what Settings > System > Display > Graphics writes (SB-G1, developer machine, build 26300.9711, 2026-11-10: `tests/fixtures/gpu-pref/sb-g1-2026-11-10.txt`). Rerun writes only `2`, and plans only next to the known pairs `gpu_pref::KNOWN_PAIRS` (`AutoHDREnable`, `SwapEffectUpgradeEnable`); any other form or pair (a specific GPU, not measured) is refused.
 

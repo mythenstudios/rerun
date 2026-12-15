@@ -81,14 +81,16 @@ pub struct Marker {
     pub kind: MarkerKind,
     /// The name, one segment, compared as the file system does (case-insensitively).
     pub name: &'static str,
-    /// Where it comes from: a link, the developer-machine dump, or `TODO` with the reason.
+    /// Where it comes from: a link or the developer-machine dump (every marker has one since
+    /// 2026-12-15, before A6).
     pub source: &'static str,
 }
 
 /// The dump of the developer machine (ADR 0014 amendment 2026-11-05).
 const DUMP: &str = "developer-machine dump, ADR 0014 amendment 2026-11-05";
-/// No vendor source found yet (P4-4): detected anyway, a false find only costs fixes (R7).
-const NO_SOURCE: &str = "TODO: no vendor source yet (fail closed, P4 risk R7)";
+/// Epic's anti-cheat documentation: the `dist` layout of a game (`<GameRoot>` with
+/// `start_protected_game.exe` and the `EasyAntiCheat` folder).
+const EPIC_EAC: &str = "https://dev.epicgames.com/docs/epic-online-services/trust-and-safety/anti-cheat-interfaces/anti-cheat-interfaces";
 
 /// The markers (P4-4). Mirrored in `docs/05-sources-policy.md`, "Reference data".
 pub const MARKERS: &[Marker] = &[
@@ -96,19 +98,19 @@ pub const MARKERS: &[Marker] = &[
         system: AntiCheat::EasyAntiCheat,
         kind: MarkerKind::Folder,
         name: "EasyAntiCheat",
-        source: NO_SOURCE,
+        source: EPIC_EAC,
     },
     Marker {
         system: AntiCheat::EasyAntiCheat,
         kind: MarkerKind::Folder,
         name: "EasyAntiCheat_EOS",
-        source: NO_SOURCE,
+        source: "https://www.epicgames.com/help/en-US/fortnite-battle-royale-c-202300000001636/technical-support-c-202300000001719/how-do-i-install-easy-anti-cheat-on-my-computer-to-play-fortnite-a202300000010358",
     },
     Marker {
         system: AntiCheat::EasyAntiCheat,
         kind: MarkerKind::File,
         name: "start_protected_game.exe",
-        source: "https://redpoint-games-docs.pages.dev/docs/setup/networking/anticheat",
+        source: EPIC_EAC,
     },
     Marker {
         system: AntiCheat::Battleye,
@@ -132,19 +134,19 @@ pub const MARKERS: &[Marker] = &[
         system: AntiCheat::Gameguard,
         kind: MarkerKind::Folder,
         name: "GameGuard",
-        source: NO_SOURCE,
+        source: "https://gameguardfaq.nprotect.com/eng/con_01_4.html",
     },
     Marker {
         system: AntiCheat::Xigncode,
         kind: MarkerKind::Folder,
         name: "XIGNCODE",
-        source: NO_SOURCE,
+        source: "https://faq.wellbia.com/index_en.html",
     },
     Marker {
         system: AntiCheat::EaAnticheat,
         kind: MarkerKind::File,
         name: "EAAntiCheat.GameServiceLauncher.exe",
-        source: NO_SOURCE,
+        source: "https://help.ea.com/en-us/help/pc/ea-anticheat/",
     },
 ];
 
@@ -265,9 +267,7 @@ mod tests {
             assert!(RelPath::from_segment(m.name).is_ok(), "{}", m.name);
             assert!(!m.source.is_empty(), "{}", m.name);
             assert!(
-                m.source.starts_with("https://")
-                    || m.source.starts_with("developer-machine dump")
-                    || m.source.starts_with("TODO: "),
+                m.source.starts_with("https://") || m.source.starts_with("developer-machine dump"),
                 "{}",
                 m.name
             );
