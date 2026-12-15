@@ -49,6 +49,9 @@ jobs:
   windows:
     name: clippy + test (windows)
     runs-on: windows-latest
+    # A hung test ends the job with its log instead of running for the 6 hours GitHub allows
+    # (2026-12-15: the first run on 1.100.1 stopped in the rerun-core tests; not reproducible locally).
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
