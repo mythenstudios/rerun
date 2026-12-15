@@ -29,6 +29,27 @@ fn win_firewall_fulfils_the_read_contract() {
     assert_eq!(a.total, b.total);
 }
 
+/// The read contract as the sandbox suite's standard user (`rerunci`, pass 1 of
+/// `scripts/ci-sandbox.ps1`), through the real `WinFirewall`, read only. Prints the facts it saw
+/// (`MEASURED firewall read contract`); `ci-sandbox.ps1` fails pass 1 without that line. A
+/// contract failure fails the test; the line then reports it first.
+#[test]
+#[ignore = "only in Windows Sandbox (RERUN_SANDBOX=1), see scripts/sandbox-test.wsb"]
+fn sandbox_firewall_read_contract_as_a_standard_user() {
+    sandbox_guard();
+    let elevated = is_elevated();
+    let verdict = firewall_read_contract(&WinFirewall);
+    let rules = WinFirewall.select(&|_, _| false).map(|s| s.total);
+    note(&format!(
+        "MEASURED firewall read contract: elevated {elevated}; rules {rules:?}; contract {}",
+        match &verdict {
+            Ok(()) => "pass".to_owned(),
+            Err(e) => format!("FAILED: {e}"),
+        }
+    ));
+    verdict.unwrap_or_else(|e| panic!("{e}"));
+}
+
 /// A4 S11: the cost of one enumeration on this machine (name and grouping of every rule) and of
 /// a full read of every rule; printed, the bound is `ENUM_DEADLINE`.
 #[test]

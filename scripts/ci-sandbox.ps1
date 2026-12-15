@@ -297,6 +297,15 @@ if (-not $r1) {
     if ($ud.Count -eq 0) { Fail 'pass 1: the user data round trip did not run or measured nothing (no MEASURED user_data line in sandbox-test.log)' }
     else { $ud | ForEach-Object { Write-Host "::notice::$_" } }
 
+    # B12 b / S3: the firewall read contract (F1 to F4) through the real WinFirewall as the
+    # standard user (sys::win::tests::firewall, the same run, read only).
+    $fc = @()
+    if (Test-Path -LiteralPath "$out1\sandbox-test.log") {
+        $fc = @(Get-Content -LiteralPath "$out1\sandbox-test.log" | Where-Object { $_ -like 'MEASURED firewall read contract*' })
+    }
+    if ($fc.Count -eq 0) { Fail 'pass 1: the firewall read contract did not run or measured nothing (no MEASURED firewall read contract line in sandbox-test.log)' }
+    else { $fc | ForEach-Object { Write-Host "::notice::$_" } }
+
     # B12 b (ADR 0023): firewall rules readable by the standard user? A measurement, never a failure.
     $fw = if ($r1.cli) { $r1.cli.firewall_read } else { $null }
     if (-not $fw -or $fw -is [string]) { Write-Host '::warning::B12 b: the firewall read probe did not run (no cli.firewall_read object in result.json)' }
