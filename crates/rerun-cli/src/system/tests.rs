@@ -14,7 +14,7 @@ use rerun_core::sys::fake::{FakeSystem, FakeSystemBuilder, RYZEN_5950X_BRAND, fa
 use rerun_core::sys::registry::{Hive, RegKey, RegValue, RegView};
 use rerun_core::sys::{CpuFacts, CpuVendor, GpuAdapter, SysErrorKind, Virt};
 
-use super::{render, system};
+use super::{View, render, system};
 use crate::cli::Exit;
 use crate::out::Out;
 use crate::out::tests::Failing;
@@ -23,6 +23,7 @@ const RYZEN_5950X: &str = include_str!("../../../../tests/fixtures/cpu/ryzen9-59
 const RYZEN_5950X_FACTS: &str =
     include_str!("../../../../tests/fixtures/cpu/facts/ryzen9-5950x.json");
 const I5_6600: &str = include_str!("../../../../tests/fixtures/cpu/i5-6600.json");
+const RYZEN_5950X_RAW: &str = include_str!("../../../../tests/fixtures/cpu/ryzen9-5950x.raw.json");
 
 fn adapter(name: &str, vendor_id: u32, device_id: u32, vram: u64, software: bool) -> GpuAdapter {
     GpuAdapter {
@@ -123,7 +124,10 @@ OS
 fn system_prints_the_profile_and_exits_0() {
     let sys = dev_machine().build().unwrap();
     let (mut out, mut err) = (Out::new(Vec::new()), Out::new(Vec::new()));
-    assert_eq!(system(&sys, false, &mut out, &mut err), Exit::Report);
+    assert_eq!(
+        system(&sys, View::Profile, &mut out, &mut err),
+        Exit::Report
+    );
     let expected = shown(&hw::read(&sys, Some(table())), None);
     assert_eq!(String::from_utf8(out.into_inner()).unwrap(), expected);
     assert!(err.into_inner().is_empty());
@@ -146,7 +150,7 @@ fn system_on_a_closed_pipe_exits_0_and_on_a_write_error_1() {
             written: Vec::new(),
         });
         let mut err = Out::new(Vec::new());
-        assert_eq!(system(&sys, false, &mut out, &mut err), exit);
+        assert_eq!(system(&sys, View::Profile, &mut out, &mut err), exit);
         assert_eq!(String::from_utf8(err.into_inner()).unwrap(), stderr);
         assert_eq!(
             String::from_utf8(out.into_inner().written).unwrap(),
@@ -612,7 +616,7 @@ const THREADRIPPER: &str = include_str!("../../../../tests/fixtures/cpu/threadri
 
 fn map_of(sys: &FakeSystem) -> String {
     let (mut out, mut err) = (Out::new(Vec::new()), Out::new(Vec::new()));
-    assert_eq!(system(sys, true, &mut out, &mut err), Exit::Report);
+    assert_eq!(system(sys, View::Cpus, &mut out, &mut err), Exit::Report);
     assert!(err.into_inner().is_empty());
     String::from_utf8(out.into_inner()).unwrap()
 }
@@ -827,4 +831,73 @@ fn system_cpus_names_the_blocks_from_the_structure() {
         ),
         "{m}"
     );
+}
+
+/// `rerun system --cpu-dump` (slice CN-3) on the developer machine: the committed dump again,
+/// byte for byte, apart from the description, which names the processor and the build; nothing
+/// on stderr, exit 0. Through `Out`, so the last-resort net never fires on the JSON.
+#[test]
+fn cpu_dump_prints_the_fixture_json() {
+    let sys = dev_machine()
+        .cpu_dump_json(RYZEN_5950X_RAW)
+        .build()
+        .unwrap();
+    let (mut out, mut err) = (Out::new(Vec::new()), Out::new(Vec::new()));
+    assert_eq!(
+        system(&sys, View::CpuDump, &mut out, &mut err),
+        Exit::Report
+    );
+    assert!(err.into_inner().is_empty());
+    let printed = String::from_utf8(out.into_inner()).unwrap();
+    let (got, want): (Vec<&str>, Vec<&str>) =
+        (printed.lines().collect(), RYZEN_5950X_RAW.lines().collect());
+    assert_eq!(got.len(), want.len());
+    assert_eq!(
+        got[2],
+        "  \"description\": \"AMD Ryzen 9 5950X 16-Core Processor, Windows build 26300.9711 (rerun system --cpu-dump)\","
+    );
+    assert!(want[2].starts_with("  \"description\": "));
+    for (i, (g, w)) in got.iter().zip(&want).enumerate() {
+        if i != 2 {
+            assert_eq!(g, w, "line {i}");
+        }
+    }
+    assert!(printed.ends_with("}\n"));
+}
+
+/// Without a name or a build the dump still prints, saying so in its description.
+#[test]
+fn cpu_dump_without_a_name_or_a_build_says_so() {
+    let sys = FakeSystem::builder()
+        .cpu_brand_error(SysErrorKind::Other)
+        .cpu_dump_json(RYZEN_5950X_RAW)
+        .build()
+        .unwrap();
+    let (mut out, mut err) = (Out::new(Vec::new()), Out::new(Vec::new()));
+    assert_eq!(
+        system(&sys, View::CpuDump, &mut out, &mut err),
+        Exit::Report
+    );
+    let printed = String::from_utf8(out.into_inner()).unwrap();
+    assert!(printed.contains(
+        "\"description\": \"processor name unreadable, Windows build unreadable (rerun system --cpu-dump)\""
+    ));
+}
+
+/// A dump that cannot be read prints nothing on stdout, the escaped reason on stderr, exit 1.
+#[test]
+fn cpu_dump_unreadable_prints_nothing_and_exits_1() {
+    let sys = dev_machine()
+        .cpu_dump_error(SysErrorKind::AccessDenied)
+        .build()
+        .unwrap();
+    let (mut out, mut err) = (Out::new(Vec::new()), Out::new(Vec::new()));
+    assert_eq!(system(&sys, View::CpuDump, &mut out, &mut err), Exit::Fatal);
+    assert!(out.into_inner().is_empty());
+    let stderr = String::from_utf8(err.into_inner()).unwrap();
+    assert!(
+        stderr.starts_with("could not read the processor dump: "),
+        "{stderr}"
+    );
+    assert_eq!(stderr.lines().count(), 1);
 }

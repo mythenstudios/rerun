@@ -17,7 +17,8 @@ use rerun_proto::cpu::CpuTopology;
 use serde::Deserialize;
 
 use crate::sys::{
-    CacheUnit, CpuFacts, CpuVendor, SysError, SysErrorKind, SysResult, Topology, Virt,
+    CacheUnit, CpuDump, CpuFacts, CpuVendor, CpuidWords, SysError, SysErrorKind, SysResult,
+    Topology, Virt,
 };
 
 /// The developer machine's Ryzen 9 5950X as `CPUID` returns it: the name, 12 spaces of right
@@ -33,6 +34,8 @@ pub struct FakeTopology {
     brand: Result<Option<[u8; 48]>, SysErrorKind>,
     /// `None`: none configured (`Unsupported`).
     facts: Option<Result<CpuFacts, SysErrorKind>>,
+    /// `None`: none configured (`Unsupported`).
+    dump: Option<Result<CpuDump, SysErrorKind>>,
 }
 
 impl Default for FakeTopology {
@@ -42,6 +45,7 @@ impl Default for FakeTopology {
             fail: None,
             brand: Ok(None),
             facts: None,
+            dump: None,
         }
     }
 }
@@ -95,10 +99,22 @@ impl FakeTopology {
         self.facts = Some(Err(kind));
     }
 
-    /// `self` with the brand and the facts of `other` (a new topology fixture keeps them).
+    /// From now on [`Topology::dump`] returns `dump`.
+    pub fn set_dump(&mut self, dump: CpuDump) {
+        self.dump = Some(Ok(dump));
+    }
+
+    /// From now on [`Topology::dump`] fails with `kind`.
+    pub fn fail_dump_with(&mut self, kind: SysErrorKind) {
+        self.dump = Some(Err(kind));
+    }
+
+    /// `self` with the brand, the facts and the dump of `other` (a new topology fixture keeps
+    /// them).
     pub(super) fn with_brand_of(mut self, other: &Self) -> Self {
         self.brand = other.brand;
         self.facts.clone_from(&other.facts);
+        self.dump.clone_from(&other.dump);
         self
     }
 }
@@ -248,6 +264,82 @@ pub fn facts_json(json: &str) -> SysResult<(CpuFacts, &'static str)> {
     Ok((facts, source))
 }
 
+/// A raw dump of format 2 (`tests/fixtures/cpu/<cpu>.raw.json`) as the [`CpuDump`] it was
+/// written from, unchecked (test input): the hex lines decoded, `null` as `None`, the `CPUID`
+/// words; `Other` for another format, a missing field or malformed hex.
+pub fn dump_json(json: &str) -> SysResult<CpuDump> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Raw {
+        format: u32,
+        #[serde(rename = "description")]
+        _description: String,
+        cpu_sets: Vec<String>,
+        processor_info: Vec<String>,
+        dies: Option<Vec<String>>,
+        modules: Option<Vec<String>>,
+        cpuid: Option<RawCpuid>,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct RawCpuid {
+        leaf0: [String; 4],
+        leaf1_eax: String,
+        hypervisor: bool,
+        hv_vendor: Option<[String; 3]>,
+        hv_ebx3: Option<String>,
+    }
+    let error =
+        |what: &str| SysError::new(SysErrorKind::Other, format!("cpu dump fixture: {what}"));
+    let bytes = |lines: &[String]| -> SysResult<Vec<u8>> {
+        let hex: String = lines.concat();
+        if !hex.len().is_multiple_of(2)
+            || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(error("a buffer is not lower-case hex"));
+        }
+        Ok((0..hex.len())
+            .step_by(2)
+            .filter_map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+            .collect())
+    };
+    let word = |s: &String| {
+        (s.len() == 8)
+            .then(|| u32::from_str_radix(s, 16).ok())
+            .flatten()
+            .ok_or_else(|| error("a cpuid word is not 8 hex digits"))
+    };
+    let r: Raw = serde_json::from_str(json).map_err(|e| error(&e.to_string()))?;
+    if r.format != 2 {
+        return Err(error("format is not 2"));
+    }
+    let cpuid = match &r.cpuid {
+        None => None,
+        Some(c) => Some(CpuidWords {
+            leaf0: [
+                word(&c.leaf0[0])?,
+                word(&c.leaf0[1])?,
+                word(&c.leaf0[2])?,
+                word(&c.leaf0[3])?,
+            ],
+            leaf1_eax: word(&c.leaf1_eax)?,
+            hypervisor: c.hypervisor,
+            hv_vendor: match &c.hv_vendor {
+                None => None,
+                Some(v) => Some([word(&v[0])?, word(&v[1])?, word(&v[2])?]),
+            },
+            hv_ebx3: c.hv_ebx3.as_ref().map(word).transpose()?,
+        }),
+    };
+    Ok(CpuDump {
+        cpu_sets: bytes(&r.cpu_sets)?,
+        processor_info: bytes(&r.processor_info)?,
+        dies: r.dies.as_deref().map(bytes).transpose()?,
+        modules: r.modules.as_deref().map(bytes).transpose()?,
+        cpuid,
+    })
+}
+
 impl Topology for FakeTopology {
     fn read(&self) -> SysResult<CpuTopology> {
         self.topology.clone().ok_or_else(|| match &self.fail {
@@ -271,6 +363,17 @@ impl Topology for FakeTopology {
             None => Err(SysError::new(
                 SysErrorKind::Unsupported,
                 "fake topology: no cpu structure configured (FakeSystemBuilder::cpu_facts)",
+            )),
+        }
+    }
+
+    fn dump(&self) -> SysResult<CpuDump> {
+        match &self.dump {
+            Some(Ok(d)) => Ok(d.clone()),
+            Some(Err(kind)) => Err(SysError::new(*kind, "fake topology: cpu dump")),
+            None => Err(SysError::new(
+                SysErrorKind::Unsupported,
+                "fake topology: no cpu dump configured (FakeSystemBuilder::cpu_dump)",
             )),
         }
     }

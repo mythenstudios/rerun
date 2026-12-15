@@ -4364,3 +4364,59 @@ fn hooks_stop_after_a_crash_and_calls_from_hooks_are_not_counted() {
 
 mod firewall;
 mod reg_faults;
+
+const RYZEN_5950X_RAW: &str =
+    include_str!("../../../../../tests/fixtures/cpu/ryzen9-5950x.raw.json");
+
+/// The dump (slice CN-3): none by default (`Unsupported`), set apart from the topology and kept
+/// when a topology fixture follows, a configured error; the fixture loader refuses another
+/// format, an unknown field, upper-case or odd hex and a short `CPUID` word.
+#[test]
+fn the_dump_is_configured_apart_from_the_topology() {
+    let sys = FakeSystem::builder()
+        .topology_json(RYZEN_5950X)
+        .build()
+        .unwrap();
+    assert_eq!(
+        sys.topology().dump().unwrap_err().kind,
+        SysErrorKind::Unsupported
+    );
+    let dump = super::dump_json(RYZEN_5950X_RAW).unwrap();
+    assert_eq!(dump.cpu_sets.len(), 32 * 32);
+    assert_eq!(dump.cpuid.unwrap().hv_ebx3, Some(0x002b_b9ff));
+    let sys = FakeSystem::builder()
+        .cpu_dump_json(RYZEN_5950X_RAW)
+        .topology_json(RYZEN_5950X)
+        .build()
+        .unwrap();
+    assert_eq!(sys.topology().dump().unwrap(), dump);
+    let sys = FakeSystem::builder()
+        .topology_json(RYZEN_5950X)
+        .cpu_dump_error(SysErrorKind::AccessDenied)
+        .build()
+        .unwrap();
+    assert_eq!(
+        sys.topology().dump().unwrap_err().kind,
+        SysErrorKind::AccessDenied
+    );
+    let good = RYZEN_5950X_RAW;
+    for bad in [
+        good.replacen("\"format\": 2", "\"format\": 1", 1),
+        good.replacen("\"cpuid\"", "\"extra\": 1, \"cpuid\"", 1),
+        good.replacen(
+            "\"leaf1_eax\": \"00a20f10\"",
+            "\"leaf1_eax\": \"a20f10\"",
+            1,
+        ),
+        good.replacen("\"2000000000000000000100", "\"2000000000000000000I00", 1),
+        good.replacen("\"2000000000000000000100", "\"200000000000000000010", 1),
+        good.replacen("\"2000000000000000000100", "\"20000000000000000001AA", 1),
+    ] {
+        assert_ne!(bad, good);
+        assert!(super::dump_json(&bad).is_err(), "{bad}");
+        assert!(
+            FakeSystem::builder().cpu_dump_json(&bad).build().is_err(),
+            "{bad}"
+        );
+    }
+}

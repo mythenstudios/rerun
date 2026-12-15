@@ -4,9 +4,11 @@
 
 use rerun_proto::cpu::CpuTopology;
 
-use super::cpu::{self, CallError, MAX_BUFFER, RelationAll, RelationProcessorDie};
+use super::cpu::{
+    self, CallError, MAX_BUFFER, RelationAll, RelationProcessorDie, RelationProcessorModule,
+};
 use super::status::kind_of_win32;
-use crate::sys::{CpuFacts, SysError, SysErrorKind, SysResult, Topology};
+use crate::sys::{CpuDump, CpuFacts, SysError, SysErrorKind, SysResult, Topology};
 
 /// winerror.h `ERROR_INSUFFICIENT_BUFFER`.
 const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
@@ -55,7 +57,30 @@ impl Topology for WinTopology {
             )
         })
     }
+
+    /// Both topology calls, `RelationProcessorDie` and `RelationProcessorModule` (`None` when the
+    /// build refuses the relation, any other failure an error) and the allowlisted `CPUID`
+    /// words, read once; [`CpuDump::from_windows`] checks and scrubs them.
+    fn dump(&self) -> SysResult<CpuDump> {
+        const API: &str = "GetLogicalProcessorInformationEx";
+        let sets =
+            cpu::system_cpu_sets().map_err(|e| call_error("GetSystemCpuSetInformation", e))?;
+        let info = cpu::processor_information(RelationAll).map_err(|e| call_error(API, e))?;
+        let optional = |relation| match cpu::processor_information(relation) {
+            Ok(b) => Ok(Some(b)),
+            Err(CallError::Win32(code)) if REFUSED_RELATION.contains(&code) => Ok(None),
+            Err(e) => Err(call_error(API, e)),
+        };
+        let dies = optional(RelationProcessorDie)?;
+        let modules = optional(RelationProcessorModule)?;
+        CpuDump::from_windows(&sets, &info, dies, modules, cpu::cpuid_words())
+            .map_err(|e| SysError::new(SysErrorKind::Other, format!("cpu dump: {e}")))
+    }
 }
+
+/// winerror.h `ERROR_NOT_SUPPORTED` and `ERROR_INVALID_PARAMETER`: how a build refuses a
+/// relation it does not know.
+const REFUSED_RELATION: [u32; 2] = [50, 87];
 
 /// A failed call as a [`SysError`] with the Win32 code.
 fn call_error(api: &str, e: CallError) -> SysError {
@@ -117,5 +142,25 @@ mod tests {
             }
         }
         assert!(f.l2.iter().all(|c| c.size > 0 && !c.lps.is_empty()));
+    }
+
+    /// Read-only on the real machine (slice CN-3): the dump reads, its scrubbed CPU Set bytes
+    /// parse to the topology `read` gives, and its bytes give the facts `facts` gives.
+    #[test]
+    fn the_real_dump_stands_for_the_real_topology_and_facts() {
+        let t = WinTopology::new();
+        let d = t.dump().unwrap();
+        assert_eq!(
+            CpuTopology::from_windows(&d.cpu_sets, &d.processor_info),
+            Ok(t.read().unwrap())
+        );
+        assert_eq!(
+            CpuFacts::from_windows(&d.processor_info, d.dies.as_deref(), d.cpuid.as_ref()),
+            Ok(t.facts().unwrap())
+        );
+        assert_eq!(
+            crate::sys::topology::scrub_cpu_sets(&d.cpu_sets),
+            Some(d.cpu_sets.clone())
+        );
     }
 }

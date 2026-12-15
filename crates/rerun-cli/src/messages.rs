@@ -263,6 +263,19 @@ pub enum Message<'a> {
         classes: usize,
     },
 
+    // ---------- rerun system --cpu-dump (P5-CPUNAMES CN-3) ----------
+    /// One line of the processor dump (fixture JSON, format 2): hex, fixed keys and the
+    /// JSON-escaped description; escaped once more by the caller.
+    CpuDumpLine {
+        /// The line.
+        line: Shown<'a>,
+    },
+    /// The dump could not be read: nothing was printed on stdout.
+    CpuDumpUnreadable {
+        /// Why (escaped).
+        error: Shown<'a>,
+    },
+
     // ---------- rerun system --cpus (ADR 0033) ----------
     /// The heading of the processor map.
     CpuMapHeading,
@@ -867,6 +880,10 @@ impl fmt::Display for Message<'_> {
                 Count(*classes, "efficiency class", "efficiency classes")
             ),
 
+            Self::CpuDumpLine { line } => write!(f, "{line}"),
+            Self::CpuDumpUnreadable { error } => {
+                write!(f, "could not read the processor dump: {error}")
+            }
             Self::CpuMapHeading => f.write_str(
                 "processor map (the numbers of rerun plan <app-id> --cpus; your own pick holds only on this processor layout):",
             ),

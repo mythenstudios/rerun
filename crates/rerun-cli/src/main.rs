@@ -138,7 +138,14 @@ fn run<W: io::Write, E: io::Write>(
     err: &mut Out<E>,
 ) -> Exit {
     match command {
-        Command::System { cpus } => system::system(host.sys, cpus, out, err),
+        Command::System { cpus, cpu_dump } => {
+            let view = match (cpus, cpu_dump) {
+                (_, true) => system::View::CpuDump,
+                (true, false) => system::View::Cpus,
+                (false, false) => system::View::Profile,
+            };
+            system::system(host.sys, view, out, err)
+        }
         Command::Scan { app_ids, hashes } => match &host.install {
             Ok(dir) => scan::scan(host.sys, dir, &app_ids, hashes, out, err),
             Err(error) => {

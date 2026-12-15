@@ -47,13 +47,13 @@ pub use http::{FakeHttp, FakeReply, Trip};
 pub use known_folders::FakeKnownFolders;
 pub use registry::{FakeRegistry, MAX_LINK_HOPS, RegHook};
 pub use shell::{FakeShell, Opened};
-pub use topology::{FakeTopology, RYZEN_5950X_BRAND, facts_json};
+pub use topology::{FakeTopology, RYZEN_5950X_BRAND, dump_json, facts_json};
 
 use super::contract::{Access, FsFixture, Held, Share};
 use super::fs::{Attrs, tag};
 use super::registry::{Hive, RegKey, RegValue};
 use super::{
-    CpuFacts, Elevation, Firewall, Fs, FwRule, Gpu, GpuAdapter, KnownFolder, KnownFolders,
+    CpuDump, CpuFacts, Elevation, Firewall, Fs, FwRule, Gpu, GpuAdapter, KnownFolder, KnownFolders,
     Registry, RegistryWrite, SysErrorKind, SysResult, System, Topology,
 };
 use faults::FaultHub;
@@ -580,6 +580,33 @@ impl FakeSystemBuilder {
     /// Reading the structure facts fails with `kind`.
     pub fn cpu_facts_error(mut self, kind: SysErrorKind) -> Self {
         self.sys.topology.fail_facts_with(kind);
+        self
+    }
+
+    /// The raw dump of the topology calls (`rerun system --cpu-dump`, slice CN-3). Without it
+    /// reading the dump fails (`Unsupported`). Independent of the topology.
+    pub fn cpu_dump(mut self, dump: CpuDump) -> Self {
+        self.sys.topology.set_dump(dump);
+        self
+    }
+
+    /// The raw dump from a fixture (`tests/fixtures/cpu/<cpu>.raw.json`, format 2, [`dump_json`]).
+    pub fn cpu_dump_json(self, json: &str) -> Self {
+        match dump_json(json) {
+            Ok(dump) => self.cpu_dump(dump),
+            Err(e) => {
+                let mut b = self;
+                if b.error.is_none() {
+                    b.error = Some(e);
+                }
+                b
+            }
+        }
+    }
+
+    /// Reading the dump fails with `kind`.
+    pub fn cpu_dump_error(mut self, kind: SysErrorKind) -> Self {
+        self.sys.topology.fail_dump_with(kind);
         self
     }
 

@@ -2,7 +2,8 @@
 //! Conditions. Read-only; rendering is pure. The CPU block starts with the processor name
 //! (P5-CPUMAP N-1): untrusted, escaped, display only (no condition). `--cpus` draws the map of
 //! the processors with the names of its blocks (ADR 0010 amendment P5-CPUNAMES): CCX, CCD, the
-//! shared L3, E-core modules, the power-saving cores, or neutral cache groups.
+//! shared L3, E-core modules, the power-saving cores, or neutral cache groups. `--cpu-dump`
+//! prints the raw bytes of the topology calls as a fixture dump (slice CN-3), read only.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -21,23 +22,52 @@ use crate::cli::Exit;
 use crate::messages::{ArchText, CacheLevel, FactText, Heading, MapNames, Message, NotUniform};
 use crate::out::{Out, failed};
 
-/// Reads the profile with the built-in architecture table and prints it; with `cpus` only the
-/// map of the processors (ADR 0033), from the topology, named from the structure facts. Exit 0
-/// also when a part could not be read; 1 only for a write error other than a closed pipe.
+/// What `rerun system` prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    /// The system profile.
+    Profile,
+    /// The map of the processors (`--cpus`).
+    Cpus,
+    /// The raw dump of the processor topology (`--cpu-dump`).
+    CpuDump,
+}
+
+/// Reads the profile with the built-in architecture table and prints it; with `Cpus` only the
+/// map of the processors (ADR 0033), from the topology, named from the structure facts; with
+/// `CpuDump` the dump of the topology calls (fixture JSON, slice CN-3). Exit 0 also when a part
+/// of the profile or the map could not be read; 1 when the dump cannot be read (stdout stays
+/// empty, the reason on `err`) and for a write error other than a closed pipe.
 pub fn system<W: Write, E: Write>(
     sys: &dyn System,
-    cpus: bool,
+    view: View,
     out: &mut Out<W>,
     err: &mut Out<E>,
 ) -> Exit {
-    let written = if cpus {
-        let topo = sys.topology().read().map_err(|e| e.to_string());
-        let facts = sys.topology().facts().map_err(|e| e.to_string());
-        out.lines(&cpu_map_lines(&topo, &facts))
-    } else {
-        let table = GpuArchTable::builtin();
-        let profile = hw::read(sys, table.as_ref().ok().copied());
-        out.lines(&render(&profile, table.as_ref().err()))
+    let written = match view {
+        View::Cpus => {
+            let topo = sys.topology().read().map_err(|e| e.to_string());
+            let facts = sys.topology().facts().map_err(|e| e.to_string());
+            out.lines(&cpu_map_lines(&topo, &facts))
+        }
+        View::CpuDump => match hw::cpu_dump_json(sys) {
+            Ok(json) => json.lines().try_for_each(|line| {
+                out.line(&Message::CpuDumpLine {
+                    line: escape::text(line),
+                })
+            }),
+            Err(e) => {
+                let _ = err.line(&Message::CpuDumpUnreadable {
+                    error: owned(&e.to_string()),
+                });
+                return Exit::Fatal;
+            }
+        },
+        View::Profile => {
+            let table = GpuArchTable::builtin();
+            let profile = hw::read(sys, table.as_ref().ok().copied());
+            out.lines(&render(&profile, table.as_ref().err()))
+        }
     };
     match written.and_then(|()| out.flush()) {
         Ok(()) => Exit::Report,

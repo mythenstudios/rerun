@@ -102,7 +102,7 @@ impl Gpu for NoGpu {
     }
 }
 
-/// No CPU topology, no brand string and no structure facts: `Unsupported`.
+/// No CPU topology, no brand string, no structure facts and no dump: `Unsupported`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoTopology;
 
@@ -115,6 +115,9 @@ impl Topology for NoTopology {
     }
     fn facts(&self) -> SysResult<super::CpuFacts> {
         Err(refused("CPU structure"))
+    }
+    fn dump(&self) -> SysResult<super::CpuDump> {
+        Err(refused("CPU dump"))
     }
 }
 

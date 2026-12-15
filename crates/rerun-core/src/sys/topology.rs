@@ -1,10 +1,13 @@
-//! CPU topology trait, and the display-only structure facts of the processor map (ADR 0010
-//! amendment P5-CPUNAMES).
+//! CPU topology trait, the display-only structure facts of the processor map (ADR 0010
+//! amendment P5-CPUNAMES) and the raw dump of a fixture ([`CpuDump`]).
 
 use rerun_proto::cpu::parse::{self, units::UnitKind};
 use rerun_proto::cpu::{CpuTopology, TopologyError};
 
-use super::SysResult;
+use super::{SysError, SysErrorKind, SysResult};
+
+mod dump;
+pub use dump::{CpuDump, scrub_cpu_sets};
 
 /// Reads the CPU topology (real: `GetSystemCpuSetInformation`, fake: fixture), the processor's
 /// brand string (real: `CPUID`, fake: configured bytes) and the structure facts that name the
@@ -24,6 +27,17 @@ pub trait Topology: Send + Sync {
     /// Never an input of a rule, a pick, the layout fingerprint, the planner or `rerun-launch`;
     /// `hw::cpu_names` reads them, nothing else decides on them.
     fn facts(&self) -> SysResult<CpuFacts>;
+
+    /// The raw bytes of the topology calls, checked and scrubbed, for a fixture of this PC
+    /// (`rerun system --cpu-dump`, ADR 0010 amendment P5-CPUNAMES, slice CN-3). Read only,
+    /// display only like the facts: nothing decides on it. `Unsupported` unless the source has
+    /// bytes (the real one, a fake given a dump).
+    fn dump(&self) -> SysResult<CpuDump> {
+        Err(SysError::new(
+            SysErrorKind::Unsupported,
+            "cpu dump: this topology source has no raw bytes",
+        ))
+    }
 }
 
 /// The structure facts of this PC's processors (display only, ADR 0010 amendment P5-CPUNAMES).

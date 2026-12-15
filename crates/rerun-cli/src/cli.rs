@@ -42,6 +42,11 @@ pub enum Command {
         /// processors and kinds, and the processor layout a pick with --cpus is bound to.
         #[arg(long)]
         cpus: bool,
+        /// The raw bytes of this PC's processor topology as JSON on stdout, to send in for a
+        /// new processor in Rerun's tests: read only, no file, no network; only processor
+        /// numbers, cache sizes, flags, the vendor and family words and the processor name.
+        #[arg(long, conflicts_with = "cpus")]
+        cpu_dump: bool,
     },
     /// Steam games with their main executable, architecture and graphics API.
     Scan {
@@ -677,6 +682,21 @@ mod tests {
         assert!(parse(&["--cpus", "2-15", "--cpu", "max_threads=4"]).is_err());
         assert!(parse(&["--cpu-mode", "soft"]).is_err());
         assert!(parse(&["--cpus", "2-15", "--cpu-mode", "auto"]).is_err());
+    }
+
+    /// `rerun system --cpu-dump` (slice CN-3) alone, never with `--cpus`.
+    #[test]
+    fn cpu_dump_excludes_the_map() {
+        let parse = |args: &[&str]| Cli::try_parse_from([&["rerun", "system"][..], args].concat());
+        assert!(matches!(
+            parse(&["--cpu-dump"]).map(|c| c.command),
+            Ok(Command::System {
+                cpus: false,
+                cpu_dump: true
+            })
+        ));
+        assert!(parse(&["--cpus", "--cpu-dump"]).is_err());
+        assert!(parse(&["--cpu-dump", "--cpus"]).is_err());
     }
 
     #[test]

@@ -34,7 +34,7 @@ use windows_sys::Win32::System::SystemInformation::{
     SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
 };
 pub(super) use windows_sys::Win32::System::SystemInformation::{
-    LOGICAL_PROCESSOR_RELATIONSHIP, RelationAll, RelationProcessorDie,
+    LOGICAL_PROCESSOR_RELATIONSHIP, RelationAll, RelationProcessorDie, RelationProcessorModule,
 };
 
 use crate::sys::CpuidWords;

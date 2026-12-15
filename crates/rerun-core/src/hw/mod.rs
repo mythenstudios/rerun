@@ -183,6 +183,28 @@ pub fn read(sys: &dyn System, table: Option<&GpuArchTable>) -> SystemProfile {
     }
 }
 
+/// This PC's processor dump as fixture JSON, format 2 (`rerun system --cpu-dump`, ADR 0010
+/// amendment P5-CPUNAMES, slice CN-3), described by the processor name and the Windows build
+/// (a curator completes the description before it becomes a fixture). Read only: the topology
+/// calls, the brand string, the build number; nothing else is read or written.
+///
+/// # Errors
+/// The dump cannot be read ([`crate::sys::Topology::dump`]); a missing name or build only
+/// changes the description.
+pub fn cpu_dump_json(sys: &dyn System) -> Result<String, crate::sys::SysError> {
+    let dump = sys.topology().dump()?;
+    let name = match read_cpu_name(sys) {
+        Ok(Some(name)) => name,
+        Ok(None) => "no processor name".to_owned(),
+        Err(_) => "processor name unreadable".to_owned(),
+    };
+    let build = match os::read(sys.registry()) {
+        Ok(b) => format!("Windows build {b}"),
+        Err(_) => "Windows build unreadable".to_owned(),
+    };
+    Ok(dump.to_json(&format!("{name}, {build} (rerun system --cpu-dump)")))
+}
+
 /// The processor name: `Ok(None)` without a brand string or with one that is empty after
 /// trimming, `Malformed` when [`cpu_name::parse`] refuses an unprintable byte (the bytes are
 /// never shown).

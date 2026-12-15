@@ -67,7 +67,7 @@ pub use http::{Http, NoHttp, Response};
 pub use known_folders::{KnownFolder, KnownFolders};
 pub use registry::{Registry, RegistryWrite};
 pub use shell::{NoShell, Shell};
-pub use topology::{CacheUnit, CpuFacts, CpuVendor, CpuidWords, Topology, Virt};
+pub use topology::{CacheUnit, CpuDump, CpuFacts, CpuVendor, CpuidWords, Topology, Virt};
 
 /// Entry point for all system access.
 pub trait System: Send + Sync {
