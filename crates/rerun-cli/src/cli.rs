@@ -44,7 +44,8 @@ pub enum Command {
         cpus: bool,
         /// The raw bytes of this PC's processor topology as JSON on stdout, to send in for a
         /// new processor in Rerun's tests: read only, no file, no network; only processor
-        /// numbers, cache sizes, flags, the vendor and family words and the processor name.
+        /// numbers, cache sizes, flags, the vendor and family words, the processor name, the
+        /// Windows build and whether it runs under a hypervisor (and which).
         #[arg(long, conflicts_with = "cpus")]
         cpu_dump: bool,
     },
