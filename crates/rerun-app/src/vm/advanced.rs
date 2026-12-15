@@ -903,14 +903,10 @@ pub fn manual_offered(g: &super::GameVm, picks: &[rerun_core::plan::Pick], m: &M
             return false;
         }
     }
-    if !m.layers.is_empty()
-        && (v.anti_cheat
+    m.layers.is_empty()
+        || !(v.anti_cheat
             || picked().any(|f| f.layer_exes.iter().any(|e| v.is_main(e)))
             || m.layers.iter().any(|t| !v.tokens.contains(&t.as_str())))
-    {
-        return false;
-    }
-    true
 }
 
 // ---------- the section as it is drawn ----------

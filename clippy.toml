@@ -7,6 +7,10 @@ allow-expect-in-tests = true
 # policy::root::open_abs, contract and test code, sys::win and rerun-launch (sys::snapshot
 # takes root handles since P2-5). NtCreateFile has exactly three exceptions in production
 # code, in sys::win::nt (test fixtures in sys::win::testfx also use it).
+# Paths name an item where it is defined, never through a re-export: since Clippy 1.100 a path
+# through a `pub use` resolves to nothing, and with `allow-invalid` the ban is then silently
+# gone (the four `policy::root::{app, user_data}` entries were; the `#[expect]` of each exception
+# is what caught it). The `x86` entries do not resolve on x86_64 by design.
 disallowed-methods = [
   { path = "std::fs::write", reason = "filesystem access only through sys::Fs" },
   { path = "std::fs::remove_file", reason = "filesystem access only through sys::Fs" },
@@ -35,10 +39,10 @@ disallowed-methods = [
   { path = "rerun_core::sys::fs::Fs::open_dir_write", reason = "write handles only through policy::root (ADR 0017)", allow-invalid = true },
   { path = "rerun_core::sys::fs::WriteCap::new", reason = "the write capability is created only in policy::root (ADR 0017)", allow-invalid = true },
   { path = "rerun_core::policy::root::GameDir::dir_write", reason = "a game folder's write handle only for exec and journal (ADR 0017, ADR 0020)", allow-invalid = true },
-  { path = "rerun_core::policy::root::AppDir::dir_write", reason = "Rerun's own folder is written only through AppDir::sub_write (ADR 0019)", allow-invalid = true },
-  { path = "rerun_core::policy::root::AppDir::profiles", reason = "Rerun's launch profiles are opened and written only by exec (ADR 0020 amendment P3-3)", allow-invalid = true },
-  { path = "rerun_core::policy::root::ProfilesDir::dir_write", reason = "Rerun's launch profiles are written only by exec (ADR 0020 amendment P3-3)", allow-invalid = true },
-  { path = "rerun_core::policy::root::UserDataDir::dir_write", reason = "a user data folder is written only by exec (ADR 0020 amendment P4-12)", allow-invalid = true },
+  { path = "rerun_core::policy::root::app::AppDir::dir_write", reason = "Rerun's own folder is written only through AppDir::sub_write (ADR 0019)", allow-invalid = true },
+  { path = "rerun_core::policy::root::app::AppDir::profiles", reason = "Rerun's launch profiles are opened and written only by exec (ADR 0020 amendment P3-3)", allow-invalid = true },
+  { path = "rerun_core::policy::root::app::ProfilesDir::dir_write", reason = "Rerun's launch profiles are written only by exec (ADR 0020 amendment P3-3)", allow-invalid = true },
+  { path = "rerun_core::policy::root::user_data::UserDataDir::dir_write", reason = "a user data folder is written only by exec (ADR 0020 amendment P4-12)", allow-invalid = true },
   # ADR 0018: the registry write side. Only policy::registry reaches it (tests carry an expect).
   # ADR 0023: opens by identity only through policy::root::dir_by_id (A4 S1); the helper is started only by elevate (from P4-2c).
   { path = "rerun_core::sys::fs::Fs::open_by_id", reason = "open by identity only through policy::root::dir_by_id (ADR 0023, A4 S1)", allow-invalid = true },
