@@ -97,6 +97,11 @@ enum IndexCommand {
         /// The repository (default: the current folder).
         #[arg(long, default_value = ".")]
         root: PathBuf,
+        /// The index.json published last: its seq must be lower and no package may change its
+        /// version under the same ID (ADR 0025). Required for a release; only test indexes and
+        /// the very first index are built without it.
+        #[arg(long)]
+        previous: Option<PathBuf>,
         /// Where to write index.json.
         out: PathBuf,
     },
@@ -139,9 +144,10 @@ fn main() -> ExitCode {
                     seq,
                     issued,
                     root,
+                    previous,
                     out,
                 },
-        } => build(&root, seq, &issued, &out),
+        } => build(&root, seq, &issued, previous.as_deref(), &out),
         Command::Index {
             command: IndexCommand::Sign { bundle, key },
         } => sign(&bundle, &key),
@@ -182,13 +188,23 @@ fn sources(dir: &Path) -> Result<Vec<bundle::SourceFile>, String> {
     Ok(v)
 }
 
-fn build(root: &Path, seq: u64, issued: &str, out: &Path) -> Result<(), String> {
+fn build(
+    root: &Path,
+    seq: u64,
+    issued: &str,
+    previous: Option<&Path>,
+    out: &Path,
+) -> Result<(), String> {
     let b = bundle::build(
         &sources(&root.join("topos"))?,
         &sources(&root.join("packages"))?,
         seq,
         issued,
     )?;
+    if let Some(p) = previous {
+        let bytes = fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        bundle::check_previous(&b.index, &bytes).map_err(|e| format!("{}: {e}", p.display()))?;
+    }
     fs::write(out, &b.bytes).map_err(|e| format!("{}: {e}", out.display()))?;
     for x in &b.excluded {
         println!("left out (draft): {x}");

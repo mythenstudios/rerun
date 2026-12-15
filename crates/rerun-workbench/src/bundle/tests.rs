@@ -8,7 +8,7 @@ use rerun_core::catalog::key::test_key;
 use rerun_core::catalog::{Catalog, verify};
 use serde_json::Value;
 
-use super::{SourceFile, build};
+use super::{SourceFile, build, check_previous};
 
 const ISSUED: &str = "2026-11-09T12:00:00Z";
 
@@ -420,4 +420,69 @@ fn the_client_reads_what_the_workbench_builds() {
     let c = Catalog::from_verified(&v).unwrap();
     assert_eq!(c.index(), &b.index);
     assert_eq!(c.topo("a-game").unwrap().rev, 2);
+}
+
+/// S7 (ADR 0025): against the previous index a package keeps its version under its ID, and
+/// `seq` rises; a new or a dropped package and a new version under a new ID are fine.
+#[test]
+fn a_version_change_under_the_same_package_id_is_refused() {
+    let built = |package: &str, seq| {
+        build(
+            &[f("a-game.yaml", TOPO)],
+            &[f("fix-pack.yaml", package)],
+            seq,
+            ISSUED,
+        )
+        .unwrap()
+    };
+    let previous = built(PACKAGE, 7);
+    let same = built(PACKAGE, 8);
+    assert_eq!(check_previous(&same.index, &previous.bytes), Ok(()));
+    let bumped = built(
+        &PACKAGE.replacen("version: \"1.0\"", "version: \"1.1\"", 1),
+        8,
+    );
+    let e = check_previous(&bumped.index, &previous.bytes).unwrap_err();
+    assert_eq!(
+        e,
+        "package fix-pack: version 1.1 replaces 1.0 of the previous index; another version is \
+         another package with its own ID (ADR 0025)"
+    );
+    for seq in [7, 6] {
+        let e = check_previous(&built(PACKAGE, seq).index, &previous.bytes).unwrap_err();
+        assert_eq!(
+            e,
+            format!("seq {seq} is not higher than the previous index's 7")
+        );
+    }
+    // New and dropped packages: no previous entry to keep.
+    let empty = build(&[], &[], 9, ISSUED).unwrap();
+    assert_eq!(check_previous(&empty.index, &previous.bytes), Ok(()));
+    assert_eq!(
+        check_previous(&same.index, &empty.bytes).unwrap_err(),
+        "seq 8 is not higher than the previous index's 9"
+    );
+    let first = build(&[], &[], 1, ISSUED).unwrap();
+    assert_eq!(check_previous(&same.index, &first.bytes), Ok(()));
+    // Only seq and the packages' id and version are read: an unknown field elsewhere is fine,
+    // a malformed previous index is refused.
+    let mut v: Value = serde_json::from_slice(&previous.bytes).unwrap();
+    v["future_field"] = Value::from(1);
+    v["topos"] = Value::from("anything");
+    assert_eq!(
+        check_previous(&same.index, &serde_json::to_vec(&v).unwrap()),
+        Ok(())
+    );
+    for bad in [
+        &b"not json"[..],
+        br#"{"packages":[]}"#,
+        br#"{"seq":1}"#,
+        br#"{"seq":1,"packages":[{"id":"fix-pack"}]}"#,
+    ] {
+        assert!(
+            check_previous(&same.index, bad).is_err(),
+            "{}",
+            String::from_utf8_lossy(bad)
+        );
+    }
 }

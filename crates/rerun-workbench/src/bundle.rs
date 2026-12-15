@@ -127,6 +127,42 @@ pub fn build(
     })
 }
 
+/// Checks `index` against the previous published index (`previous`, the bytes of its
+/// `index.json`, read only as JSON: `seq` and each package's `id` and `version`, so an older or
+/// newer entry format there does not matter): `seq` must be higher, and a package ID the
+/// previous index has must keep its version (ADR 0025: one package is one version, another
+/// version is another package with its own ID; a client with the package unpacked or a
+/// transaction that names it relies on the pair). A package that is new or gone is fine.
+pub fn check_previous(index: &Index, previous: &[u8]) -> Result<(), String> {
+    let v: Value = serde_json::from_slice(previous)
+        .map_err(|e| format!("the previous index does not read as JSON: {e}"))?;
+    let seq = v["seq"].as_u64().ok_or("the previous index has no seq")?;
+    if index.seq <= seq {
+        return Err(format!(
+            "seq {} is not higher than the previous index's {seq}",
+            index.seq
+        ));
+    }
+    let Some(packages) = v["packages"].as_array() else {
+        return Err("the previous index has no package list".into());
+    };
+    for old in packages {
+        let (Some(id), Some(version)) = (old["id"].as_str(), old["version"].as_str()) else {
+            return Err("a package of the previous index has no id or version".into());
+        };
+        if let Some(new) = index.packages.iter().find(|p| p.id.as_str() == id)
+            && new.version != version
+        {
+            return Err(format!(
+                "package {id}: version {} replaces {version} of the previous index; another \
+                 version is another package with its own ID (ADR 0025)",
+                new.version
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The client's rules on `bytes` (`rerun_core::catalog::check_bundle`): the envelope, the
 /// heads and every entry; any entry the client would set aside fails (`build`, `sign`,
 /// `sign-test`).
