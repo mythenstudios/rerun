@@ -1,6 +1,6 @@
 # ADR 0031 · Data patches of a game executable (`exe_patch`)
 
-**Status:** Proposed · 2026-11-12 · extends ADR 0013, ADR 0020 (amendments P4-10, P4-13, P5-2a), ADR 0024 · plan `P5-options` part A · phase 5, after P5-7 and before P5-13 (format additions land before the first release)
+**Status:** Deferred to phase 6 (not in the first release; `docs/08-roadmap.md`, phase 5 "game options") · proposed 2026-11-12 · extends ADR 0013, ADR 0020 (amendments P4-10, P4-13, P5-2a), ADR 0024 · plan `P5-options` part A · phase 5, after P5-7 and before P5-13 (format additions land before the first release)
 
 ## Context
 Assassin's Creed (app 15100) crashes at the Ubisoft intro because it contacts a shut-down Ubisoft service. The verified fix is EaglePatch (an ASI plugin). PCGamingWiki names a second, manual way: overwrite the host name `gconnect.ubi.com` in `AssassinsCreed_Dx9.exe` / `AssassinsCreed_Dx10.exe` with zero bytes, so the request fails at once on the machine (`topos/assassins-creed-dc.yaml`, `tips.notes`). The user wants Rerun to offer that as a reversible fix (plan P5, user request of 2026-11-12).

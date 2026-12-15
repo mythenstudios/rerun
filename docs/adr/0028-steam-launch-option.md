@@ -1,6 +1,6 @@
 # ADR 0028 · Steam launch option written by Rerun (`launch_option`)
 
-**Status:** Proposed, deferred to phase 6 as an opt-in setting (copying stays the default; user 2026-11-24) · 2026-11-24 · extends ADR 0007, ADR 0011, ADR 0019, ADR 0020 (X12), ADR 0021, ADR 0022 (D2) · relates to ADR 0032 · plan P5-7 · accepted only after the [DEV] measurement of P5-7a and the user decisions E1 to E4
+**Status:** Deferred to phase 6 as an opt-in setting (copying stays the default; user 2026-11-24; not in the first release) · proposed 2026-11-24 · extends ADR 0007, ADR 0011, ADR 0019, ADR 0020 (X12), ADR 0021, ADR 0022 (D2) · relates to ADR 0032 · plan P5-7 · accepted only after the [DEV] measurement of P5-7a and the user decisions E1 to E4
 
 ## Context
 A launch profile (ADR 0022) only applies when Steam starts the game through `"<install>\rerun-launch.exe" --profile <id> %command%`. Until now the user pastes that launch option by hand and removes it by hand after a revert (ADR 0020 X12). Steam keeps launch options per account in `<Steam>\userdata\<account>\config\localconfig.vdf`, a Valve KeyValues text file that Steam holds in memory while it runs and writes back (at least) when it exits. The Steam folder is user-writable by default, so the file is untrusted input like `libraryfolders.vdf` (ADR 0011, docs/06 #12). It can be several MiB and holds personal data (friends, settings).

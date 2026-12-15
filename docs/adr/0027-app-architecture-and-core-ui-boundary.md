@@ -1,6 +1,6 @@
 # ADR 0027 · App architecture and the core–UI boundary
 
-**Status:** Proposed · 2026-11-11 · extends ADR 0003, ADR 0016, ADR 0019, ADR 0020, ADR 0023, ADR 0024 · phase 5, steps P5-1 to P5-6 and P5-10 · the UI framework is ADR 0026 (Slint); this ADR names none
+**Status:** Accepted · 2026-12-15 as built in phase 5 (proposed 2026-11-11) · extends ADR 0003, ADR 0016, ADR 0019, ADR 0020, ADR 0023, ADR 0024 · phase 5, steps P5-1 to P5-6 and P5-10 · the UI framework is ADR 0026 (Slint); this ADR names none
 
 ## Context
 Phase 5 adds a Rust-native Windows app (`docs/07-ui.md`, layout C) that shows the library, a game, the applied fixes, the history, the system and the settings against the real core, and leads every change through preview → apply → revert (with a preview). Plan P5 found:
